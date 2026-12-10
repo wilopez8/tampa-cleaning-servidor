@@ -513,9 +513,7 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
   }));
   const nuevoCliente = '/directorio/clientes?nuevo=1&volver=' + encodeURIComponent('/agenda?fecha=' + fecha + '&abrir=nuevo');
   const ex = t => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  return `<div class="srv-barra"><button type="button" class="btn guardar" id="srvnuevo">+ Agregar servicio</button>
-<span class="nota-srv">${retro ? 'Fecha pasada: lo que registres queda como retroactivo (exige motivo).' : 'Puedes guardar solo el cliente y la fecha: el servicio queda <b>Por asignar</b> hasta que le pongas empleado y horario.'}</span></div>
-<dialog id="srvdlg" class="srvdlg">
+  return `<dialog id="srvdlg" class="srvdlg">
   <h3 id="srvtit">Nuevo servicio</h3>
   ${retro ? '<div class="retro"><b>Registro retroactivo.</b> Fecha pasada: exige motivo y queda marcado. Las horas escritas aquí quedan como Manual.</div><label>Motivo (obligatorio)<input type="text" id="srvmotivo" maxlength="300"></label>' : ''}
   <div class="srv-g">
@@ -589,7 +587,7 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
     if(ed.some(function(x){return x.env;}))$('srvbloq').textContent+=($('srvbloq').textContent?' · ':'')+'Hay empleados ya marcados como enviados: si cambias su horario o cliente, avísales.';
     mostrarCliente(); dlg.showModal();
   }
-  $('srvnuevo').onclick=function(){abrir('');};
+  document.addEventListener('click',function(e){if(e.target&&e.target.id==='srvnuevo')abrir('');}); // el botón está en la fila de filtros
   $('srvmas').onclick=function(){linea();};
   $('srvcerrar').onclick=function(){dlg.close();};
   function leer(){

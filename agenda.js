@@ -231,9 +231,6 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
     const notasSrv = await notas.porServicio(new Set(delDia.map(r => r.ID_Programacion)));
     const cobroInfo = await cartera.datosCobroDia(delDia.filter(r => r._estado !== 'Por asignar'));
   const maestrosDatos = ed ? await ed.maestros(false) : null;
-  const { whatsappActivo } = require('./empresa');
-  const aviso = (pasada ? 'Fecha pasada: registro retroactivo. Exige motivo y queda marcado.' : 'Los servicios nuevos quedan en Borrador (o Por asignar si les falta empleado u horario).')
-    + (whatsappActivo ? '' : ' <b>WhatsApp apagado:</b> usa "Copiar mensaje" para avisar al equipo.');
 
   // Un servicio = cliente + tipo en el día (puede tener varios empleados, una fila cada uno)
   const grupoDe = r => delDia.filter(x => x._estado !== 'Cancelado' && x.Cliente === r.Cliente && tipoDe(x) === tipoDe(r));
@@ -291,13 +288,12 @@ ${layout.cabecera({ titulo: 'Agenda — ' + diaSemana(fecha) + ' ' + fecha, secc
 </div>
 <div class="semana">${tira}</div>
 ${kpisDia}
-<div class="aviso">${aviso}</div>
 ${ed ? ed.modalHtml(fecha, maestrosDatos, delDia, query.abrir === 'nuevo') : ''}
 ${franja}
 <form class="filtros" method="GET" action="/agenda"><input type="hidden" name="fecha" value="${fecha}">
   ${sel('cliente', 'Todos los clientes', unicos('Cliente'))}${sel('empleado', 'Todos los empleados', unicos('Empleado'))}
   ${sel('estado', 'Todos los estados', ESTADOS)}${sel('tipo', 'Todos los tipos', ['Limpieza', 'Inspeccion'])}
-  <button class="btn">Filtrar</button> <a class="btn" href="/agenda?fecha=${fecha}">Limpiar</a></form>
+  <button class="btn">Filtrar</button> <a class="btn" href="/agenda?fecha=${fecha}">Limpiar</a>${ed ? '<button type="button" class="btn guardar" id="srvnuevo" style="margin-left:auto">+ Agregar servicio</button>' : ''}</form>
 <table><tr><th>Horario</th><th>Tipo</th><th>Cliente</th><th>Empleado</th><th>Estado</th><th></th><th>Acciones</th></tr>${filasHtml}</table>${cartera.dialogoNovedad()}${notas.dialogoNota(notas.mapaServicios(delDia))}
 ${abrirId}
 </body></html>`;
