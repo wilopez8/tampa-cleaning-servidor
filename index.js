@@ -308,9 +308,18 @@ app.post('/agenda/servicio', auth.requiereAdmin, async (req, res) => {
   try {
     const b = req.body || {};
     res.json(await edicion.guardarServicio({ fechaOrig: b.fechaOrig, fecha: b.fecha, tipo: b.tipo, cliente: b.cliente, obs: b.obs,
-      empleados: b.empleados, quitar: b.quitar, motivo: b.motivo, enviar: !!b.enviar, admin: req.admin }));
+      empleados: b.empleados, quitar: b.quitar, motivo: b.motivo, admin: req.admin }));
   } catch (err) {
     console.error('Error en POST /agenda/servicio:', err);
+    res.status(500).json({ ok: false, general: 'Error: ' + err.message });
+  }
+});
+
+app.post('/agenda/marcar', auth.requiereAdmin, async (req, res) => {
+  try {
+    res.json(await edicion.marcarEnviado({ ids: req.body.ids, desmarcar: !!req.body.desmarcar, admin: req.admin }));
+  } catch (err) {
+    console.error('Error en POST /agenda/marcar:', err);
     res.status(500).json({ ok: false, general: 'Error: ' + err.message });
   }
 });

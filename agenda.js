@@ -244,6 +244,8 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
     const elim = grupoDe(r).every(x => ed.puedeEliminar(x, hoy));
     return (editable ? `<button class="btn" data-id="${id}" onclick="tcEditar(this.dataset.id)">Editar</button>` : '')
       + `<button class="btn" data-id="${id}" onclick="tcCopiar(this.dataset.id)">Copiar mensaje</button>`
+      + (grupoDe(r).some(ed.puedeMarcar) ? `<button class="btn" data-id="${id}" onclick="tcMarcar(this.dataset.id)">Marcar como enviado</button>` : '')
+      + (grupoDe(r).some(ed.puedeDesmarcar) ? `<button class="btn" data-id="${id}" onclick="tcDesmarcar(this.dataset.id)">Desmarcar enviado</button>` : '')
       + (editable ? `<button class="btn" data-id="${id}" onclick="tcCancelar(this.dataset.id)">Cancelar (con motivo)</button>` : '')
       + (elim ? `<button class="btn" data-id="${id}" onclick="tcEliminar(this.dataset.id)" style="color:#b91c1c">Eliminar</button>` : '');
   };

@@ -246,6 +246,8 @@ async function procesarGuardado({ fecha, filas, admin, soloValidar, motivo }) {
         } else if (ex.envio === 'Enviado') {
           if (cambioClave(ex, f)) {
             Object.assign(valores, { Estado_Confirmacion: 'Pendiente', Fecha_Hora_Confirmacion: '', Motivo_No_Puede: '' });
+            // Fase manual (WhatsApp apagado): vuelve a Borrador para que se note que hay que avisar otra vez y volver a marcarlo
+            if (!empresa.whatsappActivo) valores.Estado_Envio = 'Borrador';
             avisos.push({ id: ex.id,
               antes: { tipo: ex.tipo, cliente: ex.cliente, empleado: ex.empleado, horario: ex.horario || horarioTexto(ex.inicio, ex.fin) },
               despues: { tipo: f.tipo, cliente: f.cliente, empleado: f.empleado, horario } });
@@ -349,7 +351,7 @@ async function cancelarServicio({ id, motivo, admin }) {
 // Cada empleado sigue siendo una fila de PROGRAMACION_DIARIA. Sin empleados, queda una sola fila "Por asignar".
 const editableSinEnviar = (r, g) => g(r, 'Cancelado') !== 'Sí' && g(r, 'Estado_Envio') !== 'Enviado' && !g(r, 'Hora_Entrada_Real');
 
-async function guardarServicio({ fechaOrig, fecha, tipo, cliente, obs, empleados, quitar, motivo, enviar, admin }) {
+async function guardarServicio({ fechaOrig, fecha, tipo, cliente, obs, empleados, quitar, motivo, admin }) {
   fecha = limpio(fecha); fechaOrig = limpio(fechaOrig) || fecha;
   if (!fechaValida(fecha) || !fechaValida(fechaOrig)) return { ok: false, general: 'Fecha no válida.' };
   const hoy = hoyFlorida();
@@ -407,27 +409,38 @@ async function guardarServicio({ fechaOrig, fecha, tipo, cliente, obs, empleados
   }
 
   const r = traducir(await procesarGuardado({ fecha, filas, admin, soloValidar: false, motivo }));
-  if (!r.ok || !enviar || retro) return r;
+  return r;
+}
 
-  // "Guardar y marcar como enviado": solo las filas de este servicio que ya tienen empleado y horario
-  if (empresa.whatsappActivo) {
-    const e = await enSerie(() => enviarProgramacionFecha(fecha, admin));
-    return { ...r, enviados: e.enviados, sinNumero: e.sinNumero, fallidos: e.fallidos };
-  }
+// ---------- Marcar / desmarcar como enviado (acción de la fila; el aviso al equipo se hace a mano con "Copiar mensaje") ----------
+// Marcar: solo filas en Borrador (con empleado y horario, sin enviar, sin iniciar, no retroactivas).
+// Desmarcar: filas Enviado que el empleado aún no confirmó ni empezó; vuelven a Borrador.
+async function marcarEnviado({ ids, desmarcar, admin }) {
+  ids = (Array.isArray(ids) ? ids : [ids]).map(limpio).filter(Boolean);
+  if (!ids.length) return { ok: false, general: 'Falta el servicio.' };
   return enSerie(async () => {
     const { datos, h } = await cargarSheet(true);
     const g = (x, n) => limpio(x[h.indexOf(n)]);
-    const cambios = [];
-    let enviados = 0;
+    const col = n => h.indexOf(n) + 1;
+    const cambios = [], hechos = [];
     for (let i = 1; i < datos.length; i++) {
       const x = datos[i];
-      if (!r.ids.includes(g(x, 'ID_Programacion')) || !editableSinEnviar(x, g) || g(x, 'Estado_Envio') === 'No aplica') continue;
-      if (!g(x, 'Empleado') || !(g(x, 'Hora_Inicio') && g(x, 'Hora_Fin'))) continue;
-      cambios.push({ fila: i + 1, columna: h.indexOf('Estado_Envio') + 1, valor: 'Enviado' });
-      enviados++;
+      if (!ids.includes(g(x, 'ID_Programacion')) || g(x, 'Cancelado') === 'Sí' || g(x, 'Hora_Entrada_Real')) continue;
+      if (desmarcar) {
+        if (g(x, 'Estado_Envio') !== 'Enviado' || ['Confirmado', 'No puede'].includes(g(x, 'Estado_Confirmacion'))) continue;
+        cambios.push({ fila: i + 1, columna: col('Estado_Envio'), valor: 'Borrador' }, { fila: i + 1, columna: col('Estado_Confirmacion'), valor: 'Pendiente' });
+      } else {
+        if (['Enviado', 'No aplica'].includes(g(x, 'Estado_Envio'))) continue;
+        if (!g(x, 'Empleado') || (!(g(x, 'Hora_Inicio') && g(x, 'Hora_Fin')) && !g(x, 'Horario'))) continue; // Por asignar
+        cambios.push({ fila: i + 1, columna: col('Estado_Envio'), valor: 'Enviado' });
+      }
+      cambios.push({ fila: i + 1, columna: col('Modificado_Por'), valor: admin }, { fila: i + 1, columna: col('Fecha_Modificacion'), valor: ahoraTexto() });
+      hechos.push({ id: g(x, 'ID_Programacion'), fecha: normalizarFecha(x[h.indexOf('Fecha_Servicio')]), emp: g(x, 'Empleado') });
     }
+    if (!hechos.length) return { ok: false, general: desmarcar ? 'No hay nada para desmarcar: ya confirmó, ya inició o no estaba marcado.' : 'No hay nada para marcar: falta empleado u horario, o ya estaba enviado.' };
     await actualizarCeldas('PROGRAMACION_DIARIA', cambios);
-    return { ...r, enviados };
+    for (const x of hechos) await registrarCambio({ id: x.id, fechaServicio: x.fecha, tipo: desmarcar ? 'Desmarcado como enviado' : 'Marcado como enviado', detalle: x.emp, por: admin, notificado: '', aviso: 'Manual (Copiar mensaje)' });
+    return { ok: true, n: hechos.length };
   });
 }
 
@@ -484,6 +497,9 @@ function puedeEliminar(r, hoy) {
   return r._estado === 'Borrador' && r._fecha >= hoy && r.Estado_Envio !== 'Enviado' && r.Estado_Confirmacion !== 'Confirmado';
 }
 
+const puedeMarcar = r => r._estado === 'Borrador' && r.Estado_Envio !== 'No aplica';
+const puedeDesmarcar = r => r._estado === 'Enviado';
+
 // Botón "+ Agregar servicio" y la ventana para crear / editar un servicio (cliente + tipo) con varios empleados
 function modalHtml(fecha, m, delDia, abrirNuevo) {
   const hoy = hoyFlorida();
@@ -493,7 +509,7 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
     inicio: normalizarHora(r.Hora_Inicio), fin: normalizarHora(r.Hora_Fin), obs: r.Observaciones_Puntuales || '',
     env: !retro && r.Estado_Envio === 'Enviado', editable: retro || !r.Hora_Entrada_Real, estado: r._estado,
     entrada: aHora24(r.Hora_Entrada_Real), salida: aHora24(r.Hora_Salida_Real), final: r.Servicio_Finalizado === 'Sí',
-    dir: r.Direccion || '', maps: r.Google_Maps_Link || '', desc: r.Descripcion_Servicio || '', ins: r.Instrucciones || '', elim: puedeEliminar(r, hoy),
+    dir: r.Direccion || '', maps: r.Google_Maps_Link || '', desc: r.Descripcion_Servicio || '', ins: r.Instrucciones || '', elim: puedeEliminar(r, hoy), marc: puedeMarcar(r), desm: puedeDesmarcar(r),
   }));
   const nuevoCliente = '/directorio/clientes?nuevo=1&volver=' + encodeURIComponent('/agenda?fecha=' + fecha + '&abrir=nuevo');
   const ex = t => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -516,8 +532,7 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
   <label>Observaciones del día<textarea id="srvobs" rows="2" maxlength="500"></textarea></label>
   <p class="tc-err" id="srverr"></p>
   <div class="tc-acc"><button type="button" class="btn" id="srvcerrar">Cerrar</button>
-    <button type="button" class="btn guardar" id="srvguardar">${retro ? 'Guardar registro retroactivo' : 'Guardar'}</button>
-    ${retro ? '' : '<button type="button" class="btn guardar" id="srvenviar" title="Guarda y marca como enviado a los empleados con horario">Guardar y marcar como enviado</button>'}</div>
+    <button type="button" class="btn guardar" id="srvguardar">${retro ? 'Guardar registro retroactivo' : 'Guardar'}</button></div>
 </dialog>
 <script>
 (function(){
@@ -601,8 +616,8 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
       lineas[i].parentNode.insertBefore(t,lineas[i].nextSibling);
     });
   }
-  function guardar(enviar,b){
-    var d=leer(); d.enviar=enviar; err.textContent='';
+  function guardar(b){
+    var d=leer(); err.textContent='';
     if(!d.cliente){err.textContent='Escoge el cliente.';return;}
     if(!d.fecha){err.textContent='La fecha es obligatoria.';return;}
     if(RETRO&&d.motivo.length<3){err.textContent='Escribe el motivo del registro retroactivo.';return;}
@@ -611,13 +626,10 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
       b.disabled=false; if(!r)return;
       if(!r.ok){pintar(r.errores);err.textContent=r.general||'No se guardó: revisa los empleados marcados.';return;}
       dlg.close();
-      var t='Servicio guardado.';
-      if(enviar)t=r.enviados?'Guardado y marcado como enviado ('+r.enviados+'). Usa "Copiar mensaje" para avisar al equipo.':'Guardado. No se marcó nada como enviado: falta empleado u horario.';
-      TC.toast(t); setTimeout(function(){location.href='/agenda?fecha='+encodeURIComponent(d.fecha);},900);
+      TC.toast('Servicio guardado.'); setTimeout(function(){location.href='/agenda?fecha='+encodeURIComponent(d.fecha);},900);
     }).catch(function(){b.disabled=false;err.textContent='Error de conexión.';});
   }
-  $('srvguardar').onclick=function(){guardar(false,this);};
-  if($('srvenviar'))$('srvenviar').onclick=function(){guardar(true,this);};
+  $('srvguardar').onclick=function(){guardar(this);};
 
   window.tcEditar=function(id){abrir(id);};
   window.tcEliminar=function(id){
@@ -651,9 +663,24 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
     if(obs.length)l.push('Observaciones: '+obs.filter(function(o,i){return obs.indexOf(o)===i;}).join(' / '));
     var texto=l.join(NL);
     function viejo(){var t=el('textarea',{value:texto});t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}t.remove();return ok;}
-    var hecho=function(){TC.toast('Mensaje copiado. Pégalo en WhatsApp.');};
+    var marc=g.filter(function(x){return x.marc;});
+    var hecho=function(){
+      if(!marc.length){TC.toast('Mensaje copiado. Pégalo en WhatsApp.');return;}
+      TC.confirmar('Mensaje copiado. Pégalo en WhatsApp.'+NL+NL+'¿Ya se lo enviaste al '+(marc.length>1?'equipo':'empleado')+' ('+marc.map(function(x){return x.empleado;}).join(', ')+')? Si dices que sí, queda marcado como enviado.',{titulo:'¿Marcar como enviado?',si:'Sí, marcar como enviado'}).then(function(ok){if(ok)marcar(marc,false);});
+    };
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(texto).then(hecho,function(){if(viejo())hecho();else TC.alerta(texto,{titulo:'Copia este mensaje'});});
     else if(viejo())hecho(); else TC.alerta(texto,{titulo:'Copia este mensaje'});
+  };
+  function marcar(lista,desm){
+    TC.post('/agenda/marcar',{ids:lista.map(function(x){return x.id;}),desmarcar:desm}).then(function(r){
+      if(!r)return; if(!r.ok){TC.alerta(r.general||'No se pudo.');return;}
+      TC.toast(desm?'Desmarcado: vuelve a Borrador.':'Marcado como enviado.'); setTimeout(function(){location.reload();},700);
+    }).catch(function(){TC.alerta('Error de conexión.');});
+  }
+  window.tcMarcar=function(id){var l=grupo(id).filter(function(x){return x.marc;}); if(l.length)marcar(l,false);};
+  window.tcDesmarcar=function(id){
+    var l=grupo(id).filter(function(x){return x.desm;}); if(!l.length)return;
+    TC.confirmar('Vuelve a Borrador: '+l.map(function(x){return x.empleado;}).join(', ')+'. Úsalo si se marcó por error.',{titulo:'¿Desmarcar como enviado?',si:'Desmarcar'}).then(function(ok){if(ok)marcar(l,true);});
   };
   window.tcCancelar=function(id){
     TC.pedir({titulo:'Cancelar servicio',texto:'Queda registrado como Cancelado con su motivo; la fila no se borra.',etiqueta:'Motivo de la cancelación (obligatorio)',min:3,si:'Cancelar servicio'}).then(function(motivo){
@@ -684,4 +711,4 @@ async function guardarYEnviar({ fecha, filas, admin }) {
   return { ok: true, enviados: r.enviados, sinNumero: r.sinNumero, fallidos: r.fallidos, avisos };
 }
 
-module.exports = { maestros, procesarGuardado, cancelarServicio, guardarYEnviar, guardarServicio, eliminarServicio, puedeEliminar, modalHtml, CSS_EDITOR };
+module.exports = { maestros, procesarGuardado, cancelarServicio, guardarYEnviar, guardarServicio, eliminarServicio, marcarEnviado, puedeEliminar, puedeMarcar, puedeDesmarcar, modalHtml, CSS_EDITOR };
