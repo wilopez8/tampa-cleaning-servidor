@@ -126,6 +126,18 @@ async function asegurarHoja(nombreHoja, encabezados) {
   hojasAseguradas.add(nombreHoja);
 }
 
+// Borra filas completas (1-indexadas). Se borran de abajo hacia arriba para que los números no se corran.
+async function eliminarFilas(nombreHoja, filas) {
+  if (!filas.length) return;
+  const sheets = autenticar();
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: SPREADSHEET_ID, fields: 'sheets.properties(sheetId,title)' });
+  const hoja = meta.data.sheets.find(s => s.properties.title === nombreHoja);
+  if (!hoja) throw new Error('No existe la hoja ' + nombreHoja);
+  const requests = [...new Set(filas)].sort((a, b) => b - a).map(f => ({
+    deleteDimension: { range: { sheetId: hoja.properties.sheetId, dimension: 'ROWS', startIndex: f - 1, endIndex: f } },
+  }));
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId: SPREADSHEET_ID, requestBody: { requests } });
+  invalidarCache(nombreHoja);
+}
 
-
-module.exports = { leerHoja, agregarFila, actualizarCelda, actualizarCeldas, agregarFilas, invalidarCache, edadCacheSegundos, asegurarHoja };
+module.exports = { leerHoja, agregarFila, actualizarCelda, actualizarCeldas, agregarFilas, eliminarFilas, invalidarCache, edadCacheSegundos, asegurarHoja };

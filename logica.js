@@ -11,6 +11,7 @@ function soloDigitos(texto) {
 }
 
 async function enviarWhatsApp(numeroConPrefijo, texto) {
+  if (!empresa.whatsappActivo) { console.log('[WHATSAPP APAGADO] No enviado a ' + numeroConPrefijo + ': ' + texto); return 'APAGADO'; }
   if (ENTORNO_PRUEBAS) { console.log('[PRUEBAS] WhatsApp NO enviado a ' + numeroConPrefijo + ': ' + texto); return 'PRUEBAS'; }
   const m = await clienteTwilio.messages.create({
     from: TWILIO_WHATSAPP_FROM,
@@ -93,7 +94,7 @@ async function buscarProgramacionHoy(nombreEmpleado) {
     const fila = datos[i];
     const fechaTexto = normalizarFecha(fila[col['Fecha_Servicio']]);
 
-      if (fechaTexto === hoyTexto && fila[col['Empleado']] === nombreEmpleado && fila[col['Cancelado']] !== 'Sí') {
+      if (fechaTexto === hoyTexto && fila[col['Empleado']] === nombreEmpleado && fila[col['Cancelado']] !== 'Sí' && (fila[col['Hora_Inicio']] || fila[col['Horario']])) {
       return {
         idProgramacion: fila[col['ID_Programacion']],
         cliente: fila[col['Cliente']],
@@ -263,13 +264,15 @@ async function enviarProgramacionFecha(fecha, admin) {
     const nombreEmpleado = fila[col['Empleado']];
     const cliente = fila[col['Cliente']];
     if (!nombreEmpleado || !cliente) continue;
+    if (!(fila[col['Hora_Inicio']] && fila[col['Hora_Fin']]) && !fila[col['Horario']]) continue; // Por asignar: sin horario no se envía
 
-    const telefono = await buscarTelefonoPorNombre(nombreEmpleado);
+    // Con WhatsApp apagado solo se marca como enviado (el administrador avisa a mano con "Copiar mensaje")
+    const telefono = empresa.whatsappActivo ? await buscarTelefonoPorNombre(nombreEmpleado) : 'manual';
     if (!telefono) { sinNumero.push(nombreEmpleado); continue; }
 
     try {
       const dc = await datosClienteVivo(cliente);
-      await enviarWhatsApp(`whatsapp:+${soloDigitos(telefono)}`, construirMensajeProgramacion(fila, col, dc, titulo));
+      if (empresa.whatsappActivo) await enviarWhatsApp(`whatsapp:+${soloDigitos(telefono)}`, construirMensajeProgramacion(fila, col, dc, titulo));
     } catch (err) {
       console.error('Error enviando programación a', nombreEmpleado, err);
       fallidos.push(`${nombreEmpleado} (${cliente})`);

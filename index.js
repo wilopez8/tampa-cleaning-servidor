@@ -198,6 +198,8 @@ app.post('/cierre', async (req, res) => {
 
 // Aqui es donde Twilio manda cada mensaje de WhatsApp
 app.post('/webhook', async (req, res) => {
+  // Fase manual: con WhatsApp apagado se ignora todo lo que llegue (respuesta vacía)
+  if (!empresa.whatsappActivo) { res.set('Content-Type', 'text/xml'); return res.send('<Response></Response>'); }
   const telefono = (req.body.From || '').replace('whatsapp:', '');
   const lat = req.body.Latitude;
   const lon = req.body.Longitude;
@@ -298,6 +300,26 @@ app.post('/agenda/cancelar', auth.requiereAdmin, async (req, res) => {
     res.json(await edicion.cancelarServicio({ id: req.body.id, motivo: req.body.motivo, admin: req.admin }));
   } catch (err) {
     console.error('Error en POST /agenda/cancelar:', err);
+    res.status(500).json({ ok: false, general: 'Error: ' + err.message });
+  }
+});
+
+app.post('/agenda/servicio', auth.requiereAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    res.json(await edicion.guardarServicio({ fechaOrig: b.fechaOrig, fecha: b.fecha, tipo: b.tipo, cliente: b.cliente, obs: b.obs,
+      empleados: b.empleados, quitar: b.quitar, motivo: b.motivo, enviar: !!b.enviar, admin: req.admin }));
+  } catch (err) {
+    console.error('Error en POST /agenda/servicio:', err);
+    res.status(500).json({ ok: false, general: 'Error: ' + err.message });
+  }
+});
+
+app.post('/agenda/eliminar', auth.requiereAdmin, async (req, res) => {
+  try {
+    res.json(await edicion.eliminarServicio({ ids: req.body.ids, admin: req.admin }));
+  } catch (err) {
+    console.error('Error en POST /agenda/eliminar:', err);
     res.status(500).json({ ok: false, general: 'Error: ' + err.message });
   }
 });

@@ -11,6 +11,8 @@ module.exports = {
   get zonaHoraria() { return valor('Zona_Horaria'); },
   get prefijoPais() { return valor('Prefijo_Pais'); },
   get gerenciaWhatsapp() { return valor('Gerencia_WhatsApp'); },
+  // Interruptor de la fase 2: mientras este en No, no se envia ni se recibe nada por WhatsApp
+  get whatsappActivo() { return /^s[ií]$/i.test(valor('WhatsApp_Activo')); },
   // Solo infraestructura (variables de entorno): no se cambian desde la hoja
   whatsappFrom: E.TWILIO_WHATSAPP_FROM || 'whatsapp:+14155238886', // numero del Sandbox
   baseUrl: E.BASE_URL || 'https://tampa-cleaning-servidor.onrender.com',

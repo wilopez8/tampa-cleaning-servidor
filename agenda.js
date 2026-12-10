@@ -2,7 +2,7 @@ const { leerHoja, edadCacheSegundos } = require('./sheets');
 const layout = require('./layout');
 const enlaces = require('./enlaces');
 const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-const ESTADOS = ['Borrador', 'Enviado', 'Confirmado', 'No puede', 'En curso', 'Salida (falta cierre)', 'Finalizado', 'Cancelado'];
+const ESTADOS = ['Por asignar', 'Borrador', 'Enviado', 'Confirmado', 'No puede', 'En curso', 'Salida (falta cierre)', 'Finalizado', 'Cancelado'];
 
 const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -28,6 +28,7 @@ function estadoDe(r) {
   if (r.Servicio_Finalizado === 'Sí') return 'Finalizado';
   if (r.Hora_Salida_Real) return 'Salida (falta cierre)';
   if (r.Hora_Entrada_Real) return 'En curso';
+  if (!String(r.Empleado || '').trim() || (!(r.Hora_Inicio && r.Hora_Fin) && !String(r.Horario || '').trim())) return 'Por asignar';
   if (r.Estado_Confirmacion === 'No puede') return 'No puede';
   if (r.Estado_Confirmacion === 'Confirmado') return 'Confirmado';
   if (r.Estado_Envio === 'Enviado') return 'Enviado';
@@ -37,16 +38,18 @@ const tipoDe = r => r.Tipo_Servicio || 'Limpieza';
 const accionPendiente = r => !!r._accion;
 
 function estadoDia(regs, fecha, hoy) {
-  const activos = regs.filter(r => r._estado !== 'Cancelado');
-  if (!activos.length) return 'vacio';
+  const activos = regs.filter(r => r._estado !== 'Cancelado' && r._estado !== 'Por asignar');
+  if (!activos.length) return regs.some(r => r._estado === 'Por asignar') ? 'pendiente' : 'vacio';
   if (activos.some(r => r._estado === 'No puede' || accionPendiente(r))) return 'alerta';
   if (fecha < hoy && activos.some(r => r._estado !== 'Finalizado')) return 'alerta';
   if (activos.every(r => r._estado === 'Finalizado')) return 'ok';
   return 'pendiente';
 }
 
-// Una sola lectura (en caché) y se quedan solo las filas del rango pedido
-async function filasDelRango(desde, hasta) {
+// Una sola lectura (en caché) y se quedan solo las filas del rango pedido.
+// Los servicios "Por asignar" (sin empleado u horario) son solo planeación: no cuentan en nómina, cartera ni reportes,
+// así que se omiten salvo que se pidan con { porAsignar: true } (agenda y ficha del servicio).
+async function filasDelRango(desde, hasta, opciones = {}) {
   const datos = await leerHoja('PROGRAMACION_DIARIA', { cache: true });
   if (!datos.length) return [];
   const headers = datos[0];
@@ -57,6 +60,7 @@ async function filasDelRango(desde, hasta) {
     const r = { _fecha: fecha, _filaSheet: i + 1 };
     headers.forEach((h, j) => { r[h] = datos[i][j] === undefined ? '' : String(datos[i][j]); });
     r._estado = estadoDe(r);
+    if (r._estado === 'Por asignar' && !opciones.porAsignar) continue;
     filas.push(r);
   }
   return filas;
@@ -172,7 +176,7 @@ async function paginaAgenda(query, admin) {
   const lunes = inicioSemana(fecha);
   const domingo = sumarDias(lunes, 6);
 
-  const filasSemana = await filasDelRango(lunes, domingo);
+  const filasSemana = await filasDelRango(lunes, domingo, { porAsignar: true });
   const todosPend = await cargarPendientes();
   const porServ = {};
   todosPend.forEach(p => { if (p.ID_Programacion) (porServ[p.ID_Programacion] = porServ[p.ID_Programacion] || []).push(p); });
@@ -214,9 +218,10 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
   const tira = Array.from({ length: 7 }, (_, i) => {
     const d = sumarDias(lunes, i);
     const regs = filasSemana.filter(r => r._fecha === d);
-    const n = regs.filter(r => r._estado !== 'Cancelado').length;
+    const n = regs.filter(r => r._estado !== 'Cancelado' && r._estado !== 'Por asignar').length;
+    const pa = regs.filter(r => r._estado === 'Por asignar').length;
     const est = estadoDia(regs, d, hoy);
-    return `<a class="dia${d === fecha ? ' sel' : ''}" href="/agenda?fecha=${d}">${diaSemana(d)}<b>${d.slice(8)}</b>${n} serv.<span class="punto ${est}" title="${est}"></span></a>`;
+    return `<a class="dia${d === fecha ? ' sel' : ''}" href="/agenda?fecha=${d}">${diaSemana(d)}<b>${d.slice(8)}</b>${n} serv.<span class="punto ${est}" title="${est}"></span>${pa ? `<small style="display:block;color:#92400e">${pa} por asignar</small>` : ''}</a>`;
   }).join('');
 
   const pasada = fecha < hoy;
@@ -224,16 +229,23 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
     const cartera = require('./cartera'); // carga diferida: evita dependencia circular
     const notas = require('./notas');
     const notasSrv = await notas.porServicio(new Set(delDia.map(r => r.ID_Programacion)));
-    const cobroInfo = await cartera.datosCobroDia(delDia);
+    const cobroInfo = await cartera.datosCobroDia(delDia.filter(r => r._estado !== 'Por asignar'));
   const maestrosDatos = ed ? await ed.maestros(false) : null;
-  const aviso = pasada ? 'Fecha pasada: registro retroactivo. Exige motivo, queda marcado y no envía WhatsApp.' : 'Modo editable: los servicios nuevos se guardan como Borrador hasta enviarlos.';
+  const { whatsappActivo } = require('./empresa');
+  const aviso = (pasada ? 'Fecha pasada: registro retroactivo. Exige motivo y queda marcado.' : 'Los servicios nuevos quedan en Borrador (o Por asignar si les falta empleado u horario).')
+    + (whatsappActivo ? '' : ' <b>WhatsApp apagado:</b> usa "Copiar mensaje" para avisar al equipo.');
 
+  // Un servicio = cliente + tipo en el día (puede tener varios empleados, una fila cada uno)
+  const grupoDe = r => delDia.filter(x => x._estado !== 'Cancelado' && x.Cliente === r.Cliente && tipoDe(x) === tipoDe(r));
   const acciones = r => {
-    if (!ed || r._estado === 'Cancelado' || (!pasada && r.Hora_Entrada_Real)) return '';
+    if (!ed || r._estado === 'Cancelado') return '';
     const id = esc(r.ID_Programacion);
-    return `<button class="btn" data-id="${id}" onclick="tcEditar(this.dataset.id,false)">Editar</button>
-      <button class="btn" data-id="${id}" onclick="tcEditar(this.dataset.id,true)">Reasignar</button>
-      <button class="btn" data-id="${id}" onclick="tcCancelar(this.dataset.id)">Cancelar</button>`;
+    const editable = pasada || !r.Hora_Entrada_Real;
+    const elim = grupoDe(r).every(x => ed.puedeEliminar(x, hoy));
+    return (editable ? `<button class="btn" data-id="${id}" onclick="tcEditar(this.dataset.id)">Editar</button>` : '')
+      + `<button class="btn" data-id="${id}" onclick="tcCopiar(this.dataset.id)">Copiar mensaje</button>`
+      + (editable ? `<button class="btn" data-id="${id}" onclick="tcCancelar(this.dataset.id)">Cancelar (con motivo)</button>` : '')
+      + (elim ? `<button class="btn" data-id="${id}" onclick="tcEliminar(this.dataset.id)" style="color:#b91c1c">Eliminar</button>` : '');
   };
 
   const aItem = h => String(h).replace(/class="btn"/g, 'class="mnu-i"');
@@ -244,10 +256,10 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
   };
   const filasHtml = visibles.length ? visibles.map(r => {
     const horario = (r.Hora_Inicio && r.Hora_Fin) ? `${r.Hora_Inicio}–${r.Hora_Fin}` : r.Horario;
-    const grupo = delDia.filter(x => x._estado !== 'Cancelado' && x.Cliente === r.Cliente && tipoDe(x) === tipoDe(r));
+    const grupo = grupoDe(r);
     const equipo = grupo.length > 1 ? ` <span title="${esc(grupo.map(x => x.Empleado).join(', '))}">👥${grupo.length}</span>` : '';
     return `<tr class="${r._estado === 'Cancelado' ? 'canc' : ''}">
-      <td>${esc(horario)}</td><td>${esc(tipoDe(r))}</td><td>${enlaces.cliente(r.Cliente, { mes: fecha.slice(0, 7) })}${equipo}</td><td>${enlaces.empleado(r.Empleado, { fecha })}</td>
+      <td>${esc(horario)}</td><td>${esc(tipoDe(r))}</td><td>${enlaces.cliente(r.Cliente, { mes: fecha.slice(0, 7) })}${equipo}</td><td>${r.Empleado ? enlaces.empleado(r.Empleado, { fecha }) : '<i style="color:#92400e">sin asignar</i>'}</td>
       <td><span class="est ${esc(r._estado)}">${esc(r._estado)}</span>${r.Registro_Retroactivo === 'Sí' ? ` <span class="est" style="background:#fecaca" title="${esc(r.Motivo_Retroactivo)}">Retroactivo</span>` : ''}${r.Origen_Registro === 'Manual' ? ' ✍️' : ''}${accionPendiente(r) ? ' ⚠️' : ''}</td>
       <td><button class="btn" data-id="${esc(r.ID_Programacion)}" onclick="tcDetalle(this.dataset.id)">Detalle</button></td>
       <td>${menuFila(r)}</td></tr>
@@ -255,9 +267,10 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
     
   }).join('') : '<tr><td colspan="7" style="text-align:center;color:#888;padding:24px;">No hay servicios para esta fecha o filtro.</td></tr>';
 
-    const activos = delDia.filter(r => r._estado !== 'Cancelado');
+    const activos = delDia.filter(r => r._estado !== 'Cancelado' && r._estado !== 'Por asignar');
   const cuenta = (...e) => activos.filter(r => e.includes(r._estado)).length;
-  const kpisDia = layout.kpis([['Servicios', activos.length], ['Finalizados', cuenta('Finalizado')], ['En curso', cuenta('En curso', 'Salida (falta cierre)')],
+  const nPa = delDia.filter(r => r._estado === 'Por asignar').length;
+  const kpisDia = layout.kpis([['Por asignar', `<a href="/agenda?fecha=${fecha}&estado=${encodeURIComponent('Por asignar')}" style="color:inherit">${nPa}</a>`, nPa ? 'neg' : ''], ['Servicios', activos.length], ['Finalizados', cuenta('Finalizado')], ['En curso', cuenta('En curso', 'Salida (falta cierre)')],
     ['Por confirmar', cuenta('Enviado')], ['Borrador', cuenta('Borrador')], ['No puede', cuenta('No puede'), cuenta('No puede') ? 'neg' : '']]);
   const edad = edadCacheSegundos('PROGRAMACION_DIARIA');
   const volver = esc('/agenda?' + new URLSearchParams({ fecha, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString());
@@ -277,7 +290,7 @@ ${layout.cabecera({ titulo: 'Agenda — ' + diaSemana(fecha) + ' ' + fecha, secc
 <div class="semana">${tira}</div>
 ${kpisDia}
 <div class="aviso">${aviso}</div>
-${ed ? ed.editorHtml(fecha, maestrosDatos, delDia) : ''}
+${ed ? ed.modalHtml(fecha, maestrosDatos, delDia, query.abrir === 'nuevo') : ''}
 ${franja}
 <form class="filtros" method="GET" action="/agenda"><input type="hidden" name="fecha" value="${fecha}">
   ${sel('cliente', 'Todos los clientes', unicos('Cliente'))}${sel('empleado', 'Todos los empleados', unicos('Empleado'))}

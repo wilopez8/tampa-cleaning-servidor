@@ -1,4 +1,4 @@
-const { leerHoja, agregarFilas, actualizarCeldas } = require('./sheets');
+const { leerHoja, agregarFilas, actualizarCeldas, eliminarFilas } = require('./sheets');
 const { normalizarFecha, fechaValida, hoyFlorida } = require('./agenda');
 const { enviarProgramacionFecha, notificarCambioPostEnvio, registrarCambio } = require('./logica');
 const empresa = require('./empresa');
@@ -155,14 +155,18 @@ function validarLote(normal, m, existentes, retro) {
     }
     const mismoEmp = retro && ex && ex.empleado === f.empleado;
     const emp = m.empleados.find(x => x.n === f.empleado);
-    if (!f.empleado) e.push('Falta el empleado');
+    // Fechas de hoy en adelante: sin empleado u horario el servicio queda "Por asignar" (planeación)
+    const enviado = ex && ex.envio === 'Enviado';
+    if (!f.empleado) { if (retro) e.push('Falta el empleado'); else if (enviado) e.push('Ya se marcó como enviado: debe conservar un empleado'); }
     else if (!mismoEmp) {
       if (!emp) e.push('Empleado inexistente o inactivo');
-      else if (!emp.wa) e.push('El empleado no tiene número de WhatsApp');
+      else if (!emp.wa && empresa.whatsappActivo) e.push('El empleado no tiene número de WhatsApp');
     }
 
     const horasOk = HORA.test(f.inicio) && HORA.test(f.fin);
-    if (!horasOk) e.push('Falta la hora de inicio o de fin');
+    const sinHoras = !f.inicio && !f.fin;
+    if (sinHoras && !retro && !enviado) { /* Por asignar */ }
+    else if (!horasOk) e.push(sinHoras ? 'Falta la hora de inicio y de fin' : 'Falta la hora de inicio o de fin');
     else if (f.fin <= f.inicio) e.push('La hora de fin debe ser posterior a la de inicio');
 
     if (retro) {
@@ -220,9 +224,11 @@ async function procesarGuardado({ fecha, filas, admin, soloValidar, motivo }) {
     let consecutivo = maxConsecutivo(datos, h, fecha);
     let creados = 0, modificados = 0;
 
+    const ids = [];
     normal.forEach(f => {
       if (vacia(f)) return;
-      const horario = horarioTexto(f.inicio, f.fin);
+      const horario = f.inicio && f.fin ? horarioTexto(f.inicio, f.fin) : '';
+      if (f.id) ids.push(f.id);
       if (f.id) {
         const ex = existentes.find(r => r.id === f.id);
         const dif = retro ? diferencias(ex, f) : [];
@@ -251,6 +257,7 @@ async function procesarGuardado({ fecha, filas, admin, soloValidar, motivo }) {
         modificados++;
       } else {
         const id = `PRG-${fecha.replace(/-/g, '')}-${String(++consecutivo).padStart(2, '0')}`;
+        ids.push(id);
         const obj = { ID_Programacion: id, Fecha_Servicio: fecha, Tipo_Servicio: f.tipo, Cliente: f.cliente, Empleado: f.empleado,
                       Horario: horario, Hora_Inicio: f.inicio, Hora_Fin: f.fin, Observaciones_Puntuales: f.obs,
                       Estado_Envio: 'Borrador', Estado_Confirmacion: 'Pendiente', Creado_Por: admin, Fecha_Creacion: ahora };
@@ -285,7 +292,7 @@ async function procesarGuardado({ fecha, filas, admin, soloValidar, motivo }) {
     for (const r of retros) {
       await registrarCambio({ id: r.id, fechaServicio: fecha, tipo: r.tipo, detalle: r.detalle, por: admin, notificado: '', aviso: 'No (fecha pasada)' });
     }
-    return { ok: true, creados, modificados, avisos: resultadoAvisos };
+    return { ok: true, creados, modificados, avisos: resultadoAvisos, ids };
   };
   return soloValidar ? trabajo() : enSerie(trabajo);
 }
@@ -338,10 +345,131 @@ async function cancelarServicio({ id, motivo, admin }) {
   });
 }
 
+// ---------- Ventana "Servicio": un servicio (cliente + tipo + fecha) con varios empleados ----------
+// Cada empleado sigue siendo una fila de PROGRAMACION_DIARIA. Sin empleados, queda una sola fila "Por asignar".
+const editableSinEnviar = (r, g) => g(r, 'Cancelado') !== 'Sí' && g(r, 'Estado_Envio') !== 'Enviado' && !g(r, 'Hora_Entrada_Real');
+
+async function guardarServicio({ fechaOrig, fecha, tipo, cliente, obs, empleados, quitar, motivo, enviar, admin }) {
+  fecha = limpio(fecha); fechaOrig = limpio(fechaOrig) || fecha;
+  if (!fechaValida(fecha) || !fechaValida(fechaOrig)) return { ok: false, general: 'Fecha no válida.' };
+  const hoy = hoyFlorida();
+  const retro = fecha < hoy;
+  empleados = Array.isArray(empleados) ? empleados.slice(0, 20) : [];
+  quitar = (Array.isArray(quitar) ? quitar : []).map(limpio).filter(Boolean);
+  const base = { tipo: limpio(tipo) || 'Limpieza', cliente: limpio(cliente), obs: limpio(obs) };
+  if (!base.cliente) return { ok: false, general: 'Escoge el cliente.' };
+
+  const filas = empleados.map(e => ({ ...base, id: limpio(e.id), empleado: limpio(e.empleado), inicio: limpio(e.inicio), fin: limpio(e.fin),
+    entrada: limpio(e.entrada), salida: limpio(e.salida), final: !!e.final }));
+  let sintetica = false;
+  if (!filas.length) {
+    if (retro) return { ok: false, general: 'En fechas pasadas agrega al menos un empleado.' };
+    // Sin empleados: una sola fila "Por asignar" (se reutiliza una de las quitadas, si la hay)
+    filas.push({ ...base, id: quitar.shift() || '', empleado: '', inicio: '', fin: '' });
+    sintetica = true;
+  }
+  const conId = filas.filter(f => f.id).map(f => f.id);
+  const mover = fecha !== fechaOrig && conId.length > 0;
+  const traducir = r => (r && r.errores && sintetica ? { ...r, general: r.general || [].concat(...r.errores).join(' · ') || undefined, errores: [] } : r);
+
+  if (mover) {
+    if (fechaOrig < hoy || retro) return { ok: false, general: 'Solo se puede cambiar la fecha entre hoy y fechas futuras.' };
+    const { datos, h } = await cargarSheet(true);
+    const g = (r, n) => limpio(r[h.indexOf(n)]);
+    const malos = datos.slice(1).filter(r => conId.includes(g(r, 'ID_Programacion')) && !editableSinEnviar(r, g));
+    if (malos.length) return { ok: false, general: 'Este servicio ya se marcó como enviado o ya inició: no se le puede cambiar la fecha. Cancélalo y crea uno nuevo.' };
+    // Validar en la fecha nueva como si fueran servicios nuevos
+    const v = await procesarGuardado({ fecha, filas: filas.map(f => ({ ...f, id: '' })), admin, soloValidar: true });
+    if (!v.ok) return traducir(v);
+  } else {
+    const v = await procesarGuardado({ fecha, filas, admin, soloValidar: true, motivo });
+    if (!v.ok) return traducir(v);
+  }
+
+  // Empleados quitados del servicio: si nunca se enviaron se borran; si ya se enviaron se cancelan con motivo
+  for (const id of quitar) {
+    const r = await eliminarServicio({ ids: [id], admin, motivo: 'Quitado del servicio al editar' });
+    if (!r.ok) {
+      const c = await cancelarServicio({ id, motivo: 'Empleado quitado del servicio al editar', admin });
+      if (!c.ok) return { ok: false, general: `No se pudo quitar ${id}: ${c.general || r.general}` };
+    }
+  }
+
+  if (mover) {
+    await enSerie(async () => {
+      const { datos, h } = await cargarSheet(true);
+      const iId = h.indexOf('ID_Programacion'), iF = h.indexOf('Fecha_Servicio');
+      const cambios = [];
+      for (let i = 1; i < datos.length; i++) if (conId.includes(limpio(datos[i][iId]))) cambios.push({ fila: i + 1, columna: iF + 1, valor: fecha });
+      await actualizarCeldas('PROGRAMACION_DIARIA', cambios);
+    });
+    for (const id of conId) await registrarCambio({ id, fechaServicio: fecha, tipo: 'Cambio de fecha', detalle: `${fechaOrig} → ${fecha}`, por: admin, notificado: '', aviso: 'No (no estaba enviado)' });
+  }
+
+  const r = traducir(await procesarGuardado({ fecha, filas, admin, soloValidar: false, motivo }));
+  if (!r.ok || !enviar || retro) return r;
+
+  // "Guardar y marcar como enviado": solo las filas de este servicio que ya tienen empleado y horario
+  if (empresa.whatsappActivo) {
+    const e = await enSerie(() => enviarProgramacionFecha(fecha, admin));
+    return { ...r, enviados: e.enviados, sinNumero: e.sinNumero, fallidos: e.fallidos };
+  }
+  return enSerie(async () => {
+    const { datos, h } = await cargarSheet(true);
+    const g = (x, n) => limpio(x[h.indexOf(n)]);
+    const cambios = [];
+    let enviados = 0;
+    for (let i = 1; i < datos.length; i++) {
+      const x = datos[i];
+      if (!r.ids.includes(g(x, 'ID_Programacion')) || !editableSinEnviar(x, g) || g(x, 'Estado_Envio') === 'No aplica') continue;
+      if (!g(x, 'Empleado') || !(g(x, 'Hora_Inicio') && g(x, 'Hora_Fin'))) continue;
+      cambios.push({ fila: i + 1, columna: h.indexOf('Estado_Envio') + 1, valor: 'Enviado' });
+      enviados++;
+    }
+    await actualizarCeldas('PROGRAMACION_DIARIA', cambios);
+    return { ...r, enviados };
+  });
+}
+
+// ---------- Eliminar: borra la fila de verdad. Solo servicios "Por asignar" o "Borrador" de hoy en adelante ----------
+async function eliminarServicio({ ids, admin, motivo }) {
+  ids = (Array.isArray(ids) ? ids : [ids]).map(limpio).filter(Boolean);
+  if (!ids.length) return { ok: false, general: 'Falta el servicio.' };
+  return enSerie(async () => {
+    const { datos, h } = await cargarSheet(true);
+    const g = (r, n) => limpio(r[h.indexOf(n)]);
+    const hoy = hoyFlorida();
+    const filas = [], info = [];
+    for (const id of ids) {
+      const i = datos.findIndex((r, j) => j > 0 && g(r, 'ID_Programacion') === id);
+      if (i < 0) return { ok: false, general: `Servicio ${id} no encontrado.` };
+      const r = datos[i];
+      const fecha = normalizarFecha(r[h.indexOf('Fecha_Servicio')]);
+      const porAsignar = !g(r, 'Empleado') || (!(g(r, 'Hora_Inicio') && g(r, 'Hora_Fin')) && !g(r, 'Horario'));
+      if (!editableSinEnviar(r, g) || g(r, 'Estado_Confirmacion') === 'Confirmado' || (fecha < hoy && !porAsignar)) {
+        return { ok: false, general: `El servicio ${id} ya se envió, inició, se canceló o es de una fecha pasada: no se puede eliminar, solo cancelar.` };
+      }
+      filas.push(i + 1);
+      info.push({ id, fecha, detalle: `${g(r, 'Cliente')} / ${g(r, 'Empleado') || 'sin empleado'} ${g(r, 'Horario')}`.trim() });
+    }
+    await eliminarFilas('PROGRAMACION_DIARIA', filas);
+    for (const x of info) await registrarCambio({ id: x.id, fechaServicio: x.fecha, tipo: 'Eliminado', detalle: `${x.detalle}${motivo ? '. ' + motivo : ''}`, por: admin, notificado: '', aviso: 'No (no estaba enviado)' });
+    return { ok: true, eliminados: info.length };
+  });
+}
+
 // ---------- HTML del editor ----------
 const js = o => JSON.stringify(o).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
 const CSS_EDITOR = `
+.srv-barra{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px;} .nota-srv{font-size:13px;color:#555;}
+dialog.srvdlg{width:min(760px,96vw);max-height:92vh;overflow:auto;}
+.srv-g{display:grid;grid-template-columns:1fr 1fr;gap:10px;} .srv-nc{font-size:12.5px;margin:-4px 0 8px;}
+.srv-h{margin:12px 0 4px;font-size:14px;} .srv-h small{font-weight:normal;color:#777;}
+.srv-emps{background:transparent;} .srv-emps th,.srv-emps td{padding:4px 6px;border-bottom:none;font-size:13px;background:transparent;}
+.srv-emps select,.srv-emps input[type=time]{width:100%;padding:6px;border:1px solid #ccc;border-radius:6px;font-size:14px;}
+.srv-val td{color:#b91c1c;font-size:12px;padding-top:0;}
+.est[class*="Por"]{background:#fde68a;color:#92400e;}
 .editor{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:14px;margin-bottom:14px;}
 .editor h3{margin:0 0 10px;font-size:16px;} .editor td{padding:6px;vertical-align:top;border-bottom:none;}
 .editor select,.editor input[type=text],.editor input[type=time]{padding:6px;border:1px solid #ccc;border-radius:6px;font-size:14px;}
@@ -350,167 +478,195 @@ const CSS_EDITOR = `
 .retro{background:#fee2e2;border:1px solid #fca5a5;color:#991b1b;border-radius:6px;padding:8px 12px;font-size:14px;margin-bottom:10px;}
 .nota{font-size:12px;color:#92400e;}`;
 
-function editorHtml(fecha, m, delDia) {
-  const retro = fecha < hoyFlorida();
-  const serv = {};
-  delDia.filter(r => r._estado !== 'Cancelado' && (retro || !r.Hora_Entrada_Real)).forEach(r => {
-    serv[r.ID_Programacion] = { id: r.ID_Programacion, tipo: r.Tipo_Servicio || 'Limpieza', cliente: r.Cliente, empleado: r.Empleado,
-      inicio: normalizarHora(r.Hora_Inicio), fin: normalizarHora(r.Hora_Fin), obs: r.Observaciones_Puntuales, env: !retro && r.Estado_Envio === 'Enviado',
-      entrada: aHora24(r.Hora_Entrada_Real), salida: aHora24(r.Hora_Salida_Real), final: r.Servicio_Finalizado === 'Sí' };
-  });
+// Se puede eliminar (borrar la fila) solo lo que nunca salió: "Por asignar" siempre; "Borrador" de hoy en adelante
+function puedeEliminar(r, hoy) {
+  if (r._estado === 'Por asignar') return r.Estado_Envio !== 'Enviado';
+  return r._estado === 'Borrador' && r._fecha >= hoy && r.Estado_Envio !== 'Enviado' && r.Estado_Confirmacion !== 'Confirmado';
+}
 
-  const BORR = delDia.filter(r => r._estado !== 'Cancelado' && r.Estado_Envio !== 'Enviado' && r.Cliente && r.Empleado).length;
-  return `<section class="editor">
-${retro ? '<div class="retro"><b>Registro retroactivo.</b> Fecha pasada: exige motivo, queda marcado y no envía WhatsApp. Las horas escritas aquí quedan como Manual.</div><input type="text" id="gmotivo" maxlength="300" placeholder="Motivo (obligatorio)" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #fca5a5;border-radius:6px;margin-bottom:10px;">' : ''}
-<h3>${retro ? 'Registrar / corregir servicios' : 'Programar servicios <small style="font-weight:normal;color:#777;">(se guardan como Borrador)</small>'}</h3>
-<table><thead><tr><th>Tipo</th><th>Cliente</th><th>Empleado</th><th>Horario</th><th>Observaciones</th>${retro ? '<th>Entrada real</th><th>Salida real</th><th>Finalizado</th>' : ''}<th>Validación</th><th></th></tr></thead><tbody id="gcuerpo"></tbody></table>
-<div class="acc"><button type="button" class="btn" id="gmas">+ Fila</button><button type="button" class="btn guardar" id="gguardar">${retro ? 'Guardar registro retroactivo' : 'Guardar borrador'}</button><button type="button" class="btn guardar" id="genviar"${retro ? ' style="display:none"' : ''}>Guardar y enviar al equipo</button><span id="gmsg"></span></div>
-<div class="bloque" id="gpanel" style="margin-top:10px;"></div>
+// Botón "+ Agregar servicio" y la ventana para crear / editar un servicio (cliente + tipo) con varios empleados
+function modalHtml(fecha, m, delDia, abrirNuevo) {
+  const hoy = hoyFlorida();
+  const retro = fecha < hoy;
+  const rows = delDia.filter(r => r._estado !== 'Cancelado').map(r => ({
+    id: r.ID_Programacion, tipo: r.Tipo_Servicio || 'Limpieza', cliente: r.Cliente, empleado: limpio(r.Empleado),
+    inicio: normalizarHora(r.Hora_Inicio), fin: normalizarHora(r.Hora_Fin), obs: r.Observaciones_Puntuales || '',
+    env: !retro && r.Estado_Envio === 'Enviado', editable: retro || !r.Hora_Entrada_Real, estado: r._estado,
+    entrada: aHora24(r.Hora_Entrada_Real), salida: aHora24(r.Hora_Salida_Real), final: r.Servicio_Finalizado === 'Sí',
+    dir: r.Direccion || '', maps: r.Google_Maps_Link || '', desc: r.Descripcion_Servicio || '', ins: r.Instrucciones || '', elim: puedeEliminar(r, hoy),
+  }));
+  const nuevoCliente = '/directorio/clientes?nuevo=1&volver=' + encodeURIComponent('/agenda?fecha=' + fecha + '&abrir=nuevo');
+  const ex = t => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return `<div class="srv-barra"><button type="button" class="btn guardar" id="srvnuevo">+ Agregar servicio</button>
+<span class="nota-srv">${retro ? 'Fecha pasada: lo que registres queda como retroactivo (exige motivo).' : 'Puedes guardar solo el cliente y la fecha: el servicio queda <b>Por asignar</b> hasta que le pongas empleado y horario.'}</span></div>
+<dialog id="srvdlg" class="srvdlg">
+  <h3 id="srvtit">Nuevo servicio</h3>
+  ${retro ? '<div class="retro"><b>Registro retroactivo.</b> Fecha pasada: exige motivo y queda marcado. Las horas escritas aquí quedan como Manual.</div><label>Motivo (obligatorio)<input type="text" id="srvmotivo" maxlength="300"></label>' : ''}
+  <div class="srv-g">
+    <label>Fecha<input type="date" id="srvfecha"></label>
+    <label>Tipo<select id="srvtipo"><option value="Limpieza">Limpieza</option><option value="Inspeccion">Inspeccion</option></select></label>
+  </div>
+  <label>Cliente<select id="srvcli"></select></label>
+  <div class="srv-nc">¿No está en la lista? <a href="${ex(nuevoCliente)}">Crear cliente nuevo →</a></div>
+  <div class="bloque" id="srvpanel"></div>
+  <h4 class="srv-h">Empleados <small>(opcional: sin empleado u horario el servicio queda Por asignar)</small></h4>
+  <table class="srv-emps"><thead><tr><th>Empleado</th><th>Inicio</th><th>Fin</th>${retro ? '<th>Entrada real</th><th>Salida real</th><th>Fin.</th>' : ''}<th></th></tr></thead><tbody id="srvemps"></tbody></table>
+  <button type="button" class="btn" id="srvmas">+ Empleado</button>
+  <div id="srvbloq" class="nota-srv"></div>
+  <label>Observaciones del día<textarea id="srvobs" rows="2" maxlength="500"></textarea></label>
+  <p class="tc-err" id="srverr"></p>
+  <div class="tc-acc"><button type="button" class="btn" id="srvcerrar">Cerrar</button>
+    <button type="button" class="btn guardar" id="srvguardar">${retro ? 'Guardar registro retroactivo' : 'Guardar'}</button>
+    ${retro ? '' : '<button type="button" class="btn guardar" id="srvenviar" title="Guarda y marca como enviado a los empleados con horario">Guardar y marcar como enviado</button>'}</div>
+</dialog>
 <script>
 (function(){
-  var FECHA=${js(fecha)}, RETRO=${retro}, M=${js(m)}, SERV=${js(serv)}, BORR=${BORR};
-  var cuerpo=document.getElementById('gcuerpo'), msg=document.getElementById('gmsg'), panel=document.getElementById('gpanel'), timer=null;
+  var FECHA=${js(fecha)}, RETRO=${retro}, M=${js(m)}, ROWS=${js(rows)}, WA=${!!empresa.whatsappActivo};
+  function $(i){return document.getElementById(i);}
   function el(tag,props){var e=document.createElement(tag);for(var k in props)e[k]=props[k];return e;}
-  function selectDe(clase,lista,valor,vacio,etiqueta){
-    var s=el('select',{className:clase});
-    s.appendChild(el('option',{value:'',textContent:vacio}));
+  var dlg=$('srvdlg'), body=$('srvemps'), err=$('srverr'), panel=$('srvpanel'), quitados=[], vacia='', lineas=[];
+  function opciones(sel,lista,valor,vacio,etq){
+    sel.textContent=''; sel.appendChild(el('option',{value:'',textContent:vacio}));
     var hallado=false;
-    lista.forEach(function(v){ if(v.n===valor)hallado=true; s.appendChild(el('option',{value:v.n,textContent:etiqueta?etiqueta(v):v.n})); });
-    if(valor&&!hallado) s.appendChild(el('option',{value:valor,textContent:valor+' (no activo)'}));
-    s.value=valor||''; return s;
+    lista.forEach(function(v){if(v.n===valor)hallado=true;sel.appendChild(el('option',{value:v.n,textContent:etq?etq(v):v.n}));});
+    if(valor&&!hallado)sel.appendChild(el('option',{value:valor,textContent:valor+' (no activo)'}));
+    sel.value=valor||'';
   }
-  function agregar(d,soloEmp){
+  function linea(d){
     d=d||{};
     var tr=el('tr'); tr.dataset.id=d.id||'';
-    function td(hijo){var c=el('td');c.appendChild(hijo);tr.appendChild(c);}
-    td(selectDe('t',[{n:'Limpieza'},{n:'Inspeccion'}],d.tipo||'Limpieza','Tipo'));
-    td(selectDe('c',M.clientes,d.cliente,'Cliente…',function(v){return v.n+(v.coord?'':' ⚠ sin coordenadas');}));
-    td(selectDe('e',M.empleados,d.empleado,'Empleado…',function(v){return v.n+(v.wa?'':' ⚠ sin WhatsApp');}));
-    var h=el('td'); h.appendChild(el('input',{type:'time',className:'i',value:d.inicio||''}));
-    h.appendChild(document.createTextNode(' – ')); h.appendChild(el('input',{type:'time',className:'f',value:d.fin||''})); tr.appendChild(h);
-    td(el('input',{type:'text',className:'o',value:d.obs||'',placeholder:'Observaciones del día',maxLength:500}));
-      if(RETRO){
-      td(el('input',{type:'time',className:'en',value:d.entrada||''}));
-      td(el('input',{type:'time',className:'sa',value:d.salida||''}));
-      td(el('input',{type:'checkbox',className:'fz',checked:!!d.final}));
-    };
-    tr.appendChild(el('td',{className:'val'}));
-    var x=el('button',{type:'button',className:'btn',textContent:'✕',title:'Quitar de la grilla (no borra ningún servicio guardado)'});
-    x.onclick=function(){tr.remove();programar();}; td(x);
-    if(soloEmp){['t','c','i','f','o'].forEach(function(c){tr.querySelector('.'+c).disabled=true;});}
-    if(d.env){tr.dataset.env='1';tr.querySelector('.val').textContent='Ya enviado: cambiar empleado, cliente u hora avisará al empleado';}
-    cuerpo.appendChild(tr); return tr;
+    function td(h){var c=el('td');c.appendChild(h);tr.appendChild(c);return c;}
+    var s=el('select',{className:'e'}); opciones(s,M.empleados,d.empleado,'Sin asignar',function(v){return v.n+(v.wa||!WA?'':' ⚠ sin WhatsApp');}); td(s);
+    td(el('input',{type:'time',className:'i',value:d.inicio||''}));
+    td(el('input',{type:'time',className:'f',value:d.fin||''}));
+    if(RETRO){td(el('input',{type:'time',className:'en',value:d.entrada||''}));td(el('input',{type:'time',className:'sa',value:d.salida||''}));td(el('input',{type:'checkbox',className:'fz',checked:!!d.final}));}
+    var x=el('button',{type:'button',className:'btn mini',textContent:'✕',title:'Quitar este empleado del servicio'});
+    x.onclick=function(){if(tr.dataset.id)quitados.push(tr.dataset.id);tr.remove();if(tr.nextSibling&&tr.nextSibling.className==='srv-val')tr.nextSibling.remove();};
+    td(x);
+    body.appendChild(tr); return tr;
   }
-  function leer(){
-    return Array.prototype.map.call(cuerpo.rows,function(tr){
-      var q=function(c){return tr.querySelector('.'+c).value;};
-      var o={id:tr.dataset.id,tipo:q('t'),cliente:q('c'),empleado:q('e'),inicio:q('i'),fin:q('f'),obs:q('o')};
-      if(RETRO){o.entrada=q('en');o.salida=q('sa');o.final=tr.querySelector('.fz').checked;}
-      return o;
-    });
-  }
-  function llamar(url,datos){
-    return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(datos)})
-      .then(function(r){ if(r.status===401){location.href='/login?volver='+encodeURIComponent(location.pathname+location.search);return null;} return r.json(); });
-  }
-  function pintar(errores){
-    Array.prototype.forEach.call(cuerpo.rows,function(tr,i){
-        var e=(errores&&errores[i])||[]; tr.querySelector('.val').textContent=e.length?e.join(' · '):(tr.dataset.env?'✓ Ya enviado: cambiar empleado, cliente u hora avisará al empleado':'✓');
-    });
-  }
-  function estado(texto,bien){msg.textContent=texto;msg.className=bien?'bien':'mal';}
-  function validar(){
-    var f=leer(); if(!f.length){estado('',true);return;}
-    llamar('/agenda/guardar',{fecha:FECHA,filas:f,soloValidar:true}).then(function(r){
-      if(!r)return; if(r.general){estado(r.general,false);return;}
-      pintar(r.errores); estado(r.ok?'Todo válido.':'Revisa las filas marcadas.',r.ok);
-    }).catch(function(){estado('Error de conexión.',false);});
-  }
-  function programar(){clearTimeout(timer);timer=setTimeout(validar,600);}
-  function mostrarCliente(nombre){
-    var c=M.clientes.filter(function(x){return x.n===nombre;})[0];
+  function mostrarCliente(){
+    var n=$('srvcli').value, c=M.clientes.filter(function(x){return x.n===n;})[0];
     panel.textContent='';
     if(!c){panel.textContent='Selecciona un cliente para ver su dirección, instrucciones y checklist.';return;}
-    [['Cliente',c.n],['Dirección',c.dir],['Descripción',c.desc],['Instrucciones',c.ins],['Checklist',c.chk.join(', ')],['Coordenadas',c.coord?'Sí':'Faltan en SITIOS']].forEach(function(p){
+    [['Dirección',c.dir],['Descripción',c.desc],['Instrucciones',c.ins],['Checklist',c.chk.join(', ')],['Coordenadas',c.coord?'Sí':'Faltan en SITIOS']].forEach(function(p){
       var d=el('div',{className:'par'}); d.appendChild(el('span',{textContent:p[0]})); d.appendChild(el('b',{textContent:p[1]||'—'})); panel.appendChild(d);
     });
   }
-  cuerpo.addEventListener('input',programar);
-  cuerpo.addEventListener('change',function(e){programar();if(e.target.classList.contains('c'))mostrarCliente(e.target.value);});
-  cuerpo.addEventListener('focusin',function(e){var tr=e.target.closest&&e.target.closest('tr');if(tr)mostrarCliente(tr.querySelector('.c').value);});
-  document.getElementById('gmas').onclick=function(){agregar();};
-  
-  var NL=String.fromCharCode(10);
-  function malos(r){return (r.avisos||[]).filter(function(a){return !a.ok;}).map(function(a){return a.empleado;});}
-  function textoAvisosFallidos(r){
-    var m=malos(r);
-    return m.length?'Guardado, pero no se pudo avisar por WhatsApp a: '+m.join(', ')+'. Avísale directamente.':'';
+  $('srvcli').onchange=mostrarCliente;
+  function grupo(id){
+    var r=ROWS.filter(function(x){return x.id===id;})[0]; if(!r)return [];
+    return ROWS.filter(function(x){return x.cliente===r.cliente&&x.tipo===r.tipo;});
   }
-  function hayEnviados(){return !!cuerpo.querySelector('tr[data-env="1"]');}
-  function recargar(texto,problema){
-    if(problema){TC.alerta(texto,{titulo:'Revisa esto'}).then(function(){location.reload();});return;}
-    if(texto)TC.toast(texto);
-    setTimeout(function(){location.reload();},texto?800:0);
+  function abrir(id){
+    quitados=[]; vacia=''; body.textContent=''; err.textContent=''; $('srvbloq').textContent='';
+    var g=id?grupo(id):[], ed=g.filter(function(x){return x.editable;}), bloq=g.filter(function(x){return !x.editable;});
+    var p=ed[0]||g[0]||{};
+    $('srvtit').textContent=id?'Editar servicio — '+p.cliente:'Nuevo servicio';
+    $('srvfecha').value=FECHA;
+    $('srvfecha').disabled=RETRO||bloq.length>0||ed.some(function(x){return x.env;});
+    $('srvtipo').value=p.tipo||'Limpieza';
+    opciones($('srvcli'),M.clientes,p.cliente||'','Cliente…',function(v){return v.n+(v.coord?'':' ⚠ sin coordenadas');});
+    $('srvobs').value=(ed.filter(function(x){return x.obs;})[0]||{}).obs||'';
+    ed.forEach(function(x){ if(!x.empleado&&!x.inicio&&!x.fin)vacia=x.id; else linea(x); });
+    if(!id)linea();
+    if(bloq.length)$('srvbloq').textContent='Ya iniciados (no se editan aquí): '+bloq.map(function(x){return x.empleado+' '+x.inicio+'–'+x.fin;}).join(', ');
+    if(ed.some(function(x){return x.env;}))$('srvbloq').textContent+=($('srvbloq').textContent?' · ':'')+'Hay empleados ya marcados como enviados: si cambias su horario o cliente, avísales.';
+    mostrarCliente(); dlg.showModal();
   }
-  document.getElementById('gguardar').onclick=function(){
-    var f=leer(); if(!f.length){estado('No hay filas.',false);return;}
-    var motivo=RETRO?document.getElementById('gmotivo').value.trim():'';
-    if(RETRO&&motivo.length<3){estado('Escribe el motivo del registro retroactivo.',false);return;}
-    var b=this;
-    var paso=hayEnviados()?TC.confirmar('Hay servicios ya enviados en la grilla: si cambiaste empleado, cliente u hora, se enviará un aviso por WhatsApp.',{titulo:'Servicios ya enviados',si:'Continuar'}):Promise.resolve(true);
-    paso.then(function(ok){
-      if(!ok)return;
-      b.disabled=true;
-      return llamar('/agenda/guardar',{fecha:FECHA,filas:f,motivo:motivo}).then(function(r){
-        b.disabled=false; if(!r)return;
-        if(r.general){estado(r.general,false);return;}
-        if(!r.ok){pintar(r.errores);estado('No se guardó: revisa las filas marcadas.',false);return;}
-        var t=textoAvisosFallidos(r);
-        recargar(t||'Guardado.',!!t);
-      });
-    }).catch(function(){b.disabled=false;estado('Error de conexión.',false);});
-  };
-  document.getElementById('genviar').onclick=function(){
-    var f=leer();
-    var nuevas=f.filter(function(x){return !x.id&&(x.cliente||x.empleado||x.inicio||x.fin||x.obs);}).length;
-    if(BORR+nuevas===0){TC.alerta('No hay servicios en Borrador para enviar.');return;}
-    var b=this;
-    var txt='Servicios en Borrador: '+BORR+NL+'Filas nuevas en la grilla: '+nuevas+NL+NL+'Cada empleado recibirá su mensaje.'+(hayEnviados()?NL+NL+'Hay servicios ya enviados en la grilla: si cambiaste empleado, cliente u hora, también se avisará a esos empleados.':'');
-    TC.confirmar(txt,{titulo:'Enviar la programación del '+FECHA+' por WhatsApp',si:'Enviar'}).then(function(ok){
-      if(!ok)return;
-      b.disabled=true; estado('Enviando…',true);
-      return llamar('/agenda/enviar',{fecha:FECHA,filas:f}).then(function(r){
-        b.disabled=false; if(!r)return;
-        if(r.general){estado(r.general,false);return;}
-        if(!r.ok){pintar(r.errores);estado('No se envió: revisa las filas marcadas.',false);return;}
-        var t='Enviados: '+r.enviados, problema=false;
-        if(r.sinNumero&&r.sinNumero.length){t+=NL+'Sin número de WhatsApp: '+r.sinNumero.join(', ');problema=true;}
-        if(r.fallidos&&r.fallidos.length){t+=NL+'No se pudo enviar a: '+r.fallidos.join(', ')+' (siguen en Borrador)';problema=true;}
-        var a=textoAvisosFallidos(r); if(a){t+=NL+a;problema=true;}
-        recargar(t,problema);
-      });
-    }).catch(function(){b.disabled=false;estado('Error de conexión.',false);});
-  };
+  $('srvnuevo').onclick=function(){abrir('');};
+  $('srvmas').onclick=function(){linea();};
+  $('srvcerrar').onclick=function(){dlg.close();};
+  function leer(){
+    lineas=Array.prototype.filter.call(body.querySelectorAll('tr:not(.srv-val)'),function(tr){
+      var q=function(c){return tr.querySelector('.'+c).value;};
+      return tr.dataset.id||q('e')||q('i')||q('f');
+    });
+    var emps=lineas.map(function(tr){
+      var q=function(c){return tr.querySelector('.'+c).value;};
+      var o={id:tr.dataset.id,empleado:q('e'),inicio:q('i'),fin:q('f')};
+      if(RETRO){o.entrada=q('en');o.salida=q('sa');o.final=tr.querySelector('.fz').checked;}
+      return o;
+    });
+    var quitar=quitados.slice();
+    if(vacia){ var libre=emps.filter(function(e){return !e.id;})[0]; if(libre)libre.id=vacia; else quitar.push(vacia); }
+    return {fechaOrig:FECHA,fecha:$('srvfecha').value,tipo:$('srvtipo').value,cliente:$('srvcli').value,obs:$('srvobs').value,
+      empleados:emps,quitar:quitar,motivo:RETRO?$('srvmotivo').value.trim():''};
+  }
+  function pintar(errores){
+    Array.prototype.forEach.call(body.querySelectorAll('tr.srv-val'),function(t){t.remove();});
+    (errores||[]).forEach(function(e,i){
+      if(!e||!e.length||!lineas[i])return;
+      var t=el('tr',{className:'srv-val'}); t.appendChild(el('td',{colSpan:9,textContent:e.join(' · ')}));
+      lineas[i].parentNode.insertBefore(t,lineas[i].nextSibling);
+    });
+  }
+  function guardar(enviar,b){
+    var d=leer(); d.enviar=enviar; err.textContent='';
+    if(!d.cliente){err.textContent='Escoge el cliente.';return;}
+    if(!d.fecha){err.textContent='La fecha es obligatoria.';return;}
+    if(RETRO&&d.motivo.length<3){err.textContent='Escribe el motivo del registro retroactivo.';return;}
+    b.disabled=true;
+    TC.post('/agenda/servicio',d).then(function(r){
+      b.disabled=false; if(!r)return;
+      if(!r.ok){pintar(r.errores);err.textContent=r.general||'No se guardó: revisa los empleados marcados.';return;}
+      dlg.close();
+      var t='Servicio guardado.';
+      if(enviar)t=r.enviados?'Guardado y marcado como enviado ('+r.enviados+'). Usa "Copiar mensaje" para avisar al equipo.':'Guardado. No se marcó nada como enviado: falta empleado u horario.';
+      TC.toast(t); setTimeout(function(){location.href='/agenda?fecha='+encodeURIComponent(d.fecha);},900);
+    }).catch(function(){b.disabled=false;err.textContent='Error de conexión.';});
+  }
+  $('srvguardar').onclick=function(){guardar(false,this);};
+  if($('srvenviar'))$('srvenviar').onclick=function(){guardar(true,this);};
 
-  window.tcEditar=function(id,solo){
-    var s=SERV[id]; if(!s)return;
-    var ya=Array.prototype.filter.call(cuerpo.rows,function(tr){return tr.dataset.id===id;})[0];
-    var tr=ya||agregar(s,solo); tr.scrollIntoView({behavior:'smooth',block:'center'}); mostrarCliente(s.cliente); programar();
+  window.tcEditar=function(id){abrir(id);};
+  window.tcEliminar=function(id){
+    var g=grupo(id); if(!g.length)return;
+    var txt='Esto ELIMINA definitivamente el registro del servicio de '+g[0].cliente+' ('+FECHA+')'
+      +' con '+g.length+' fila(s): '+g.map(function(x){return x.empleado||'sin asignar';}).join(', ')+'.'
+      +' No queda en el historial y no se puede deshacer. Si el servicio no se hará por algún motivo, usa Cancelar.';
+    TC.confirmar(txt,{titulo:'¿Eliminar el servicio?',si:'Eliminar'}).then(function(ok){
+      if(!ok)return;
+      TC.post('/agenda/eliminar',{ids:g.map(function(x){return x.id;})}).then(function(r){
+        if(!r)return; if(!r.ok){TC.alerta(r.general||'No se pudo eliminar.');return;}
+        TC.toast('Servicio eliminado.'); setTimeout(function(){location.reload();},700);
+      }).catch(function(){TC.alerta('Error de conexión.');});
+    });
+  };
+  window.tcCopiar=function(id){
+    var g=grupo(id); if(!g.length)return;
+    var r=g[0], c=M.clientes.filter(function(x){return x.n===r.cliente;})[0]||{dir:r.dir,maps:r.maps,desc:r.desc,ins:r.ins,chk:[]};
+    var NL=String.fromCharCode(10), dias=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+    var f=new Date(FECHA+'T12:00:00'), l=[];
+    l.push('*Servicio de '+(r.tipo==='Inspeccion'?'inspección':'limpieza')+'* — '+dias[f.getDay()]+' '+FECHA);
+    l.push('Cliente: '+r.cliente);
+    if(c.dir||r.dir)l.push('Dirección: '+(c.dir||r.dir));
+    if(c.maps||r.maps)l.push('Mapa: '+(c.maps||r.maps));
+    l.push('Equipo:');
+    g.forEach(function(x){l.push('• '+(x.empleado||'(sin asignar)')+': '+(x.inicio&&x.fin?x.inicio+' – '+x.fin:'horario por definir'));});
+    if(c.desc||r.desc)l.push('Descripción: '+(c.desc||r.desc));
+    if(c.ins||r.ins)l.push('Instrucciones: '+(c.ins||r.ins));
+    if(c.chk&&c.chk.length)l.push('Checklist: '+c.chk.join(', '));
+    var obs=g.filter(function(x){return x.obs;}).map(function(x){return x.obs;});
+    if(obs.length)l.push('Observaciones: '+obs.filter(function(o,i){return obs.indexOf(o)===i;}).join(' / '));
+    var texto=l.join(NL);
+    function viejo(){var t=el('textarea',{value:texto});t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}t.remove();return ok;}
+    var hecho=function(){TC.toast('Mensaje copiado. Pégalo en WhatsApp.');};
+    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(texto).then(hecho,function(){if(viejo())hecho();else TC.alerta(texto,{titulo:'Copia este mensaje'});});
+    else if(viejo())hecho(); else TC.alerta(texto,{titulo:'Copia este mensaje'});
   };
   window.tcCancelar=function(id){
-    TC.pedir({titulo:'Cancelar servicio',texto:'Quedará registrado; la fila no se borra.',etiqueta:'Motivo de la cancelación (obligatorio)',min:3,si:'Cancelar servicio'}).then(function(motivo){
+    TC.pedir({titulo:'Cancelar servicio',texto:'Queda registrado como Cancelado con su motivo; la fila no se borra.',etiqueta:'Motivo de la cancelación (obligatorio)',min:3,si:'Cancelar servicio'}).then(function(motivo){
       if(motivo===null)return;
-      llamar('/agenda/cancelar',{id:id,motivo:motivo}).then(function(r){
+      TC.post('/agenda/cancelar',{id:id,motivo:motivo}).then(function(r){
         if(!r)return; if(!r.ok){TC.alerta(r.general||'No se pudo cancelar.');return;}
-        var m=malos(r);
-        if(m.length){TC.alerta('Cancelado, pero no se pudo avisar por WhatsApp a: '+m.join(', ')+'. Avísale directamente.',{titulo:'Avisa directamente'}).then(function(){location.reload();});return;}
         TC.toast('Servicio cancelado.');setTimeout(function(){location.reload();},700);
       }).catch(function(){TC.alerta('Error de conexión.');});
     });
   };
-  agregar(); mostrarCliente('');
+  ${abrirNuevo ? "abrir('');" : ''}
 })();
-</script></section>`;
+</script>`;
 }
 
 // Guarda lo que haya en la grilla (si hay algo) y luego envía todos los Borrador de la fecha
@@ -528,4 +684,4 @@ async function guardarYEnviar({ fecha, filas, admin }) {
   return { ok: true, enviados: r.enviados, sinNumero: r.sinNumero, fallidos: r.fallidos, avisos };
 }
 
-module.exports = { maestros, procesarGuardado, cancelarServicio, guardarYEnviar, editorHtml, CSS_EDITOR };
+module.exports = { maestros, procesarGuardado, cancelarServicio, guardarYEnviar, guardarServicio, eliminarServicio, puedeEliminar, modalHtml, CSS_EDITOR };

@@ -335,7 +335,7 @@ const CLIENTE_JS = String.raw`
   }
   $('dcancel').onclick=function(){dlg.close();};
   // después de guardar: volver a la ficha si se vino desde ella (?editar=), si no recargar la lista
-  function seguir(){if(D.volver&&MODO==='editar'){location.href=D.volver;}else{location.reload();}}
+  function seguir(){if(D.volver&&MODO==='editar'){location.href=D.volver;}else if(D.volverNuevo&&MODO==='crear'){location.href=D.volverNuevo;}else{location.reload();}}
   $('dsave').onclick=function(){
     var b=this;err.textContent='';b.disabled=true;
     TC.post(EMP?'/directorio/empleado/guardar':'/directorio/cliente/guardar',leer()).then(function(r){
@@ -383,6 +383,7 @@ const CLIENTE_JS = String.raw`
   $('q').addEventListener('input',filtrar);$('fe').addEventListener('change',filtrar);
   filtrar();
   // ?editar=<nombre>: abre ese registro para editar (enlace "Editar en el Directorio" de la ficha)
+  if(D.nuevo){abrir({estado:'Activo'},'crear','Nuevo cliente');}
   if(D.editar){
     try{history.replaceState(null,'',location.pathname);}catch(e){}
     for(var k=0;k<D.filas.length;k++){if(D.filas[k].nombre===D.editar){abrir(D.filas[k],'editar','Editar: '+D.editar);break;}}
@@ -471,7 +472,9 @@ async function paginaClientes(admin, query = {}) {
 <td class="ac">${menu(x.act, '<button type="button" class="mnu-i" data-a="sitio">Agregar otro sitio (mismo pagador)</button>')}</td></tr>`).join('');
   return marco('clientes', admin, kpis, '+ Nuevo cliente', filas,
     '<th>Cliente</th><th class="hm">Pagador</th><th>Tarifa</th><th class="hm">Cobro</th><th>Coord.</th><th>Estado</th><th></th>',
-    dialogoCliente(d.listas), { tipo: 'clientes', filas: L, editar, volver: editar ? '/cartera/cliente?c=' + encodeURIComponent(editar) + '&tab=datos' : '' });
+    dialogoCliente(d.listas), { tipo: 'clientes', filas: L, editar, volver: editar ? '/cartera/cliente?c=' + encodeURIComponent(editar) + '&tab=datos' : '',
+      // Desde la ventana de la agenda: ?nuevo=1&volver=/agenda?... abre "Nuevo cliente" y al guardar regresa a la agenda
+      nuevo: query.nuevo === '1', volverNuevo: /^\/agenda\?[\w=&%.-]*$/.test(String(query.volver || '')) ? String(query.volver) : '' });
 }
 
 async function paginaEmpleados(admin, query = {}) {

@@ -14,6 +14,7 @@ const DEFECTOS = [
   ['Zona_Horaria', 'America/New_York', 'Zona horaria de la empresa, nombre IANA (ejemplo: America/Bogota). Define que es "hoy" y la hora que se guarda.', zonaOk],
   ['Prefijo_Pais', '1', 'Codigo de pais que se antepone a los WhatsApp de 10 digitos (1 = EE. UU., 57 = Colombia). Solo digitos.', v => /^\d{1,3}$/.test(v)],
   ['Gerencia_WhatsApp', 'whatsapp:+18133856059', 'WhatsApp que recibe las alertas de gerencia. Formato: whatsapp:+NUMERO (con codigo de pais).', v => /^whatsapp:\+\d{8,15}$/.test(v)],
+  ['WhatsApp_Activo', 'No', 'Si = el sistema envia y recibe WhatsApp (Twilio). No = fase manual: no sale ningun mensaje, el webhook se ignora y "Enviar" solo marca el servicio como enviado.', v => /^(s[ií]|no)$/i.test(v)],
 ];
 const porClave = {};
 DEFECTOS.forEach(d => { porClave[d[0]] = d; });

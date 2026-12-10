@@ -175,11 +175,11 @@ function htmlEventos(l) {
 }
 
 // ---------- página ----------
-const chipEstado = e => `<span class="chip ${{ Finalizado: 'ok', Cancelado: 'mal', 'No puede': 'mal', Borrador: '', Enviado: 'am', 'Salida (falta cierre)': 'am' }[e] ?? 'az'}">${esc(e)}</span>`;
+const chipEstado = e => `<span class="chip ${{ 'Por asignar': 'am', Finalizado: 'ok', Cancelado: 'mal', 'No puede': 'mal', Borrador: '', Enviado: 'am', 'Salida (falta cierre)': 'am' }[e] ?? 'az'}">${esc(e)}</span>`;
 
 async function pagina(id, admin) {
   const hoy = hoyFlorida();
-  const todas = await filasDelRango('2000-01-01', '2999-12-31');
+  const todas = await filasDelRango('2000-01-01', '2999-12-31', { porAsignar: true });
   const r = todas.find(x => String(x.ID_Programacion || '').trim() === id);
   if (!r) return paginaNoEncontrado(id, admin);
   const inspeccion = tipoDe(r) === 'Inspeccion';
