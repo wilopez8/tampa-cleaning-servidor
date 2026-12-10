@@ -168,7 +168,9 @@ details{background:#fff;margin:0;} summary{cursor:pointer;color:#1d4ed8;font-siz
 .bloque{background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;}
 .bloque h4{margin:0 0 6px;font-size:13px;color:#555;}
 .par{font-size:13px;margin:3px 0;white-space:pre-wrap;} .par span{color:#777;display:block;font-size:11px;}
-.vacio{font-size:12px;color:#999;}`;
+.vacio{font-size:12px;color:#999;}
+.emp-l{margin:2px 0;white-space:nowrap;} .emp-l small{color:#666;}
+.det-emp{margin:10px 4px 0;font-size:13px;}`;
 
 async function paginaAgenda(query, admin) {
   const hoy = hoyFlorida();
@@ -200,14 +202,21 @@ async function paginaAgenda(query, admin) {
 
   // Filtros (las opciones salen de las filas del día)
   const f = { cliente: query.cliente || '', empleado: query.empleado || '', estado: query.estado || '', tipo: query.tipo || '' };
-  const visibles = delDia.filter(r =>
-    (!f.cliente || r.Cliente === f.cliente) && (!f.empleado || r.Empleado === f.empleado) &&
-    (!f.estado || r._estado === f.estado) && (!f.tipo || tipoDe(r) === f.tipo))
-    .sort((a, b) => (a.Hora_Inicio || a.Horario || '').localeCompare(b.Hora_Inicio || b.Horario || ''));
+  // Un servicio = cliente + tipo en el día; se muestra en una sola fila con todos sus empleados
+  const coincide = r => (!f.cliente || r.Cliente === f.cliente) && (!f.empleado || r.Empleado === f.empleado) &&
+    (!f.estado || r._estado === f.estado) && (!f.tipo || tipoDe(r) === f.tipo);
+  const inicioDe = r => r.Hora_Inicio || r.Horario || '';
+  const mapaSrv = new Map();
+  delDia.forEach(r => { const k = tipoDe(r) + '|' + r.Cliente; if (!mapaSrv.has(k)) mapaSrv.set(k, []); mapaSrv.get(k).push(r); });
+  const servicios = [...mapaSrv.values()].map(rows => {
+    rows.sort((a, b) => (a._estado === 'Cancelado') - (b._estado === 'Cancelado') || inicioDe(a).localeCompare(inicioDe(b)));
+    return { rows, activos: rows.filter(r => r._estado !== 'Cancelado') };
+  }).filter(sv => sv.rows.some(coincide))
+    .sort((a, b) => (a.activos.length ? 0 : 1) - (b.activos.length ? 0 : 1) || inicioDe((a.activos[0] || a.rows[0])).localeCompare(inicioDe((b.activos[0] || b.rows[0]))));
 
   // ?id=PRG-…: abre el Detalle de ese servicio y lo resalta (lo usan los enlaces de /servicio)
   const idAbrir = enlaces.RE_SERVICIO.test(String(query.id || '')) ? String(query.id) : '';
-  const abrirId = idAbrir ? `<script>(function(){var id=${JSON.stringify(idAbrir)};var d=document.getElementById('det-'+id);
+  const abrirId = idAbrir ? `<script>(function(){var id=${JSON.stringify(idAbrir)};var d=document.getElementById('det-'+id)||document.querySelector('[data-ids~="'+id+'"]');
 if(!d){TC.toast('El servicio '+id+' no aparece en esta fecha o con este filtro.');return;}
 d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add('resaltado');(f||d).scrollIntoView({block:'center'});})();</script>` : '';
 
@@ -253,17 +262,31 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
     const it = aItem(acciones(r)) + aItem(cartera.botonNovedad(r)) + aItem(notas.botonNota(r)) + crearPend;
     return it.trim() ? `<details class="mnu"><summary class="btn mini">Acciones ▾</summary><div class="mnu-l">${it}</div></details>` : '';
   };
-  const filasHtml = visibles.length ? visibles.map(r => {
-    const horario = (r.Hora_Inicio && r.Hora_Fin) ? `${r.Hora_Inicio}–${r.Hora_Fin}` : r.Horario;
-    const grupo = grupoDe(r);
-    const equipo = grupo.length > 1 ? ` <span title="${esc(grupo.map(x => x.Empleado).join(', '))}">👥${grupo.length}</span>` : '';
-    return `<tr class="${r._estado === 'Cancelado' ? 'canc' : ''}">
-      <td>${esc(horario)}</td><td>${esc(tipoDe(r))}</td><td>${enlaces.cliente(r.Cliente, { mes: fecha.slice(0, 7) })}${equipo}</td><td>${r.Empleado ? enlaces.empleado(r.Empleado, { fecha }) : '<i style="color:#92400e">sin asignar</i>'}</td>
-      <td><span class="est ${esc(r._estado)}">${esc(r._estado)}</span>${r.Registro_Retroactivo === 'Sí' ? ` <span class="est" style="background:#fecaca" title="${esc(r.Motivo_Retroactivo)}">Retroactivo</span>` : ''}${r.Origen_Registro === 'Manual' ? ' ✍️' : ''}${accionPendiente(r) ? ' ⚠️' : ''}</td>
+  // Estado del servicio: el que más atención pide entre sus empleados
+  const ORDEN = ['No puede', 'Por asignar', 'Borrador', 'Enviado', 'Confirmado', 'En curso', 'Salida (falta cierre)', 'Finalizado'];
+  const chip = e => `<span class="est ${esc(e)}">${esc(e)}</span>`;
+  const horaDe = r => (r.Hora_Inicio && r.Hora_Fin) ? `${r.Hora_Inicio}–${r.Hora_Fin}` : r.Horario;
+  const filasHtml = servicios.length ? servicios.map(sv => {
+    const r = sv.activos[0] || sv.rows[0];
+    const cancelado = !sv.activos.length;
+    const estados = [...new Set(sv.activos.map(x => x._estado))];
+    const estado = cancelado ? 'Cancelado' : ORDEN.find(e => estados.includes(e)) || estados[0];
+    const ini = sv.activos.map(x => x.Hora_Inicio).filter(Boolean).sort()[0];
+    const fin = sv.activos.map(x => x.Hora_Fin).filter(Boolean).sort().pop();
+    const horario = ini && fin ? `${ini}–${fin}` : (sv.activos.map(horaDe).find(Boolean) || '');
+    const varios = estados.length > 1;
+    const empleados = sv.rows.map(x => `<div class="emp-l${x._estado === 'Cancelado' && !cancelado ? ' canc' : ''}">${x.Empleado ? enlaces.empleado(x.Empleado, { fecha }) : '<i style="color:#92400e">sin asignar</i>'}${horaDe(x) && sv.rows.length > 1 ? ` <small>${esc(horaDe(x))}</small>` : ''}${varios || (x._estado === 'Cancelado' && !cancelado) ? ' ' + chip(x._estado) : ''}</div>`).join('');
+    const marcas = (sv.rows.some(x => x.Registro_Retroactivo === 'Sí') ? ` <span class="est" style="background:#fecaca" title="${esc(sv.rows.map(x => x.Motivo_Retroactivo).filter(Boolean).join(' / '))}">Retroactivo</span>` : '')
+      + (sv.rows.some(x => x.Origen_Registro === 'Manual') ? ' ✍️' : '') + (sv.rows.some(accionPendiente) ? ' ⚠️' : '');
+    const ids = sv.rows.map(x => x.ID_Programacion).join(' ');
+    const detalle = sv.rows.map(x => `<div class="det-emp"><b>${esc(x.Empleado || 'Sin asignar')}</b> · ${esc(horaDe(x) || 'sin horario')} · ${chip(x._estado)} · <a href="${esc(enlaces.url.servicio(x.ID_Programacion))}">Abrir ficha ${esc(x.ID_Programacion)} →</a></div>`
+      + cartera.lineaDeVidaH(x, quejas[x.ID_Programacion], cambios[x.ID_Programacion], porServ[x.ID_Programacion], cobroInfo[x.ID_Programacion], notasSrv[x.ID_Programacion])).join('');
+    return `<tr class="${cancelado ? 'canc' : ''}">
+      <td>${esc(horario)}</td><td>${esc(tipoDe(r))}</td><td>${enlaces.cliente(r.Cliente, { mes: fecha.slice(0, 7) })}</td><td>${empleados}</td>
+      <td>${chip(estado)}${marcas}</td>
       <td><button class="btn" data-id="${esc(r.ID_Programacion)}" onclick="tcDetalle(this.dataset.id)">Detalle</button></td>
       <td>${menuFila(r)}</td></tr>
-      <tr class="filadet" id="det-${esc(r.ID_Programacion)}" style="display:none"><td colspan="7"><div style="margin:4px 4px 0;"><a href="${esc(enlaces.url.servicio(r.ID_Programacion))}"><b>Abrir ficha del servicio →</b></a></div>${cartera.lineaDeVidaH(r, quejas[r.ID_Programacion], cambios[r.ID_Programacion], porServ[r.ID_Programacion], cobroInfo[r.ID_Programacion], notasSrv[r.ID_Programacion])}</td></tr>`;
-    
+      <tr class="filadet" id="det-${esc(r.ID_Programacion)}" data-ids="${esc(ids)}" style="display:none"><td colspan="7">${detalle}</td></tr>`;
   }).join('') : '<tr><td colspan="7" style="text-align:center;color:#888;padding:24px;">No hay servicios para esta fecha o filtro.</td></tr>';
 
     const activos = delDia.filter(r => r._estado !== 'Cancelado' && r._estado !== 'Por asignar');

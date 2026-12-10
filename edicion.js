@@ -680,11 +680,16 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
     var l=grupo(id).filter(function(x){return x.desm;}); if(!l.length)return;
     TC.confirmar('Vuelve a Borrador: '+l.map(function(x){return x.empleado;}).join(', ')+'. Úsalo si se marcó por error.',{titulo:'¿Desmarcar como enviado?',si:'Desmarcar'}).then(function(ok){if(ok)marcar(l,true);});
   };
+  // Cancelar el servicio completo: se cancela cada empleado que aún no inició (queda con el mismo motivo)
   window.tcCancelar=function(id){
-    TC.pedir({titulo:'Cancelar servicio',texto:'Queda registrado como Cancelado con su motivo; la fila no se borra.',etiqueta:'Motivo de la cancelación (obligatorio)',min:3,si:'Cancelar servicio'}).then(function(motivo){
+    var g=grupo(id).filter(function(x){return x.editable;}); if(!g.length)return;
+    var otros=grupo(id).length-g.length;
+    TC.pedir({titulo:'Cancelar servicio',texto:'Se cancela el servicio de '+g[0].cliente+' para: '+g.map(function(x){return x.empleado||'sin asignar';}).join(', ')+'.'+(otros?' Los que ya iniciaron no se cancelan.':'')+' Queda registrado como Cancelado con su motivo; no se borra.',etiqueta:'Motivo de la cancelación (obligatorio)',min:3,si:'Cancelar servicio'}).then(function(motivo){
       if(motivo===null)return;
-      TC.post('/agenda/cancelar',{id:id,motivo:motivo}).then(function(r){
-        if(!r)return; if(!r.ok){TC.alerta(r.general||'No se pudo cancelar.');return;}
+      var fallos=[];
+      g.reduce(function(p,x){return p.then(function(){return TC.post('/agenda/cancelar',{id:x.id,motivo:motivo}).then(function(r){if(r&&!r.ok)fallos.push((x.empleado||x.id)+': '+(r.general||'no se pudo'));});});},Promise.resolve())
+      .then(function(){
+        if(fallos.length){TC.alerta('Algunos no se cancelaron:'+String.fromCharCode(10)+fallos.join(String.fromCharCode(10))).then(function(){location.reload();});return;}
         TC.toast('Servicio cancelado.');setTimeout(function(){location.reload();},700);
       }).catch(function(){TC.alerta('Error de conexión.');});
     });
