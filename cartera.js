@@ -698,7 +698,7 @@ ${card('Cobro', par('Tarifa por servicio', x.tarifa === '' ? '<span class="neg">
 </div>`;
 }
 const CSS_RESUMEN = `.cl-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start;} @media(max-width:900px){.cl-cols{grid-template-columns:1fr;}}
-.kpi small{font-weight:400;font-size:12px;color:var(--gray-d);} .kpi .sem{display:inline-block;}`;
+.kps small{display:block;font-weight:400;font-size:12px;color:var(--gray-d);} .kpi .sem{display:inline-block;}`;
 
 async function paginaCliente(query, admin) {
   const cliente = String(query.c || '').trim();

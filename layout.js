@@ -26,6 +26,16 @@ function head(titulo, css, claseBody) {
 ${css ? `<style>${css}</style>` : ''}<link rel="stylesheet" href="/static/tc.css?v=${V_CSS}"><style>body::after{content:${JSON.stringify(pie)};display:block;text-align:center;color:var(--gray);font-size:12px;margin-top:40px;}</style><script src="/static/tc.js?v=${V_JS}"></script></head><body${claseBody ? ` class="${claseBody}"` : ''}>`;
 }
 
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+// "2026-12-10" -> "10 de diciembre de 2026"; "2026-12" -> "diciembre de 2026" (solo para mostrar en el subtítulo)
+const fechasLegibles = t => t.replace(/\b(\d{4})-(\d{2})(?:-(\d{2}))?\b/g, (m, a, me, d) => MESES[+me - 1] ? (d ? +d + ' de ' : '') + MESES[+me - 1] + ' de ' + a : m);
+const mayus = t => t.charAt(0).toUpperCase() + t.slice(1);
+// "Nómina — semana 2026-12-07 → 2026-12-13": lo que va después de " — " pasa a un subtítulo gris
+function tituloConSub(t) {
+  const i = String(t).indexOf(' — ');
+  return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<span class="sub">' + esc(mayus(fechasLegibles(t.slice(i + 3)))) + '</span>';
+}
+
 // titulo: texto plano (se escapa). tituloHtml: HTML ya seguro.
 // seccion: clave de SECCIONES. activa: clave de la sub-pestaña (las listas la pasan; las fichas no, y usan ruta).
 // ruta: migas de pan [[texto, href], …, [texto]]; el último (sin href) es la página actual.
@@ -40,12 +50,14 @@ function cabecera({ titulo, tituloHtml, seccion, admin, activa, mes, ruta, q }) 
     return `<a href="${esc(href)}"${k === activa ? ' class="act"' : ''}>${t}</a>`;
   }).join('')}</div>` : '';
   const migas = ruta && ruta.length ? `<nav class="tc-ruta" aria-label="Ruta">${ruta.map(([t, h], i) => (i ? '<span>›</span>' : '') + (h ? `<a href="${esc(h)}">${esc(t)}</a>` : `<b>${esc(t)}</b>`)).join('')}</nav>` : '';
-  return `${barra}${migas}<div class="tc-titulo"><h1>${tituloHtml !== undefined ? tituloHtml : esc(titulo)}</h1></div>${tabs}`;
+  return `${barra}${migas}<div class="tc-titulo"><h1>${tituloHtml !== undefined ? tituloHtml : tituloConSub(titulo)}</h1></div>${tabs}`;
 }
 
 // items: [[etiqueta, valor(HTML seguro), clase opcional]]
+// Una sola franja; los que están en cero quedan en gris para que resalte lo que pide atención
+const esCero = v => /^[\s$–−-]*0(?:[.,]0+)?(?: h 00 min)?\s*$/.test(String(v).replace(/<[^>]*>/g, '').replace(/&minus;/g, '-'));
 function kpis(items) {
-  return `<div class="kpis">${items.map(([et, v, cls]) => `<div class="kpi${cls ? ' ' + cls : ''}"><span>${esc(et)}</span><b>${v}</b></div>`).join('')}</div>`;
+  return `<div class="kps">${items.map(([et, v, cls]) => `<div class="${esCero(v) ? 'z' : (cls === 'neg' ? 'r' : cls || '')}"><span>${esc(et)}</span><b>${v}</b></div>`).join('')}</div>`;
 }
 
 module.exports = { head, cabecera, kpis, esc };

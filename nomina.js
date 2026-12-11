@@ -568,7 +568,7 @@ ${layout.cabecera({ titulo: 'Nómina — semana ' + lunes + ' → ' + domingo, s
   <a class="btn" href="${q(sumarDias(lunes, 7), emp)}">→</a>
   <input type="date" class="btn" value="${fecha}" onchange="if(this.value)location='/nomina?fecha='+this.value+'${esc(sufijo)}'">
   <form method="POST" action="/actualizar-cache" style="margin:0 0 0 auto;display:flex;gap:8px;align-items:center;">
-    <span style="font-size:12px;color:#777;">Datos de hace ${edadCacheSegundos('PROGRAMACION_DIARIA') ?? 0} s</span>
+    <span class="vivo"><i></i>Actualizado hace ${edadCacheSegundos('PROGRAMACION_DIARIA') ?? 0} s</span>
     <input type="hidden" name="volver" value="${esc(q(fecha, emp))}"><button class="btn">Actualizar</button></form>
 </div>
 <div class="aviso">Horas: inicio más tarde y fin más temprano entre lo programado y el check-in. Millas: se pagan todos los tramos menos el regreso a casa. Lo que falta por revisar queda en $0 y bloquea el cierre. Al cerrar un empleado, sus valores quedan congelados.</div>

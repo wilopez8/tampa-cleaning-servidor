@@ -254,7 +254,7 @@ async function paginaResumen(query, admin) {
   return `${layout.head('Resumen', CSS_RES)}
 ${layout.cabecera({ titulo: 'Hoy — ' + diaSemana(hoy) + ' ' + hoy, seccion: 'hoy', admin })}
 <div class="nav"><a class="btn hoy" href="/agenda?fecha=${hoy}">Agenda de hoy</a><a class="btn" href="/agenda?fecha=${man}">Agenda de mañana</a>
-  <form method="POST" action="/actualizar-cache" style="margin:0 0 0 auto;display:flex;gap:8px;align-items:center;"><small>Hora en Florida ${hh(now)} · datos de hace ${edad ?? 0} s</small>
+  <form method="POST" action="/actualizar-cache" style="margin:0 0 0 auto;display:flex;gap:8px;align-items:center;"><span class="vivo"><i></i>Hora en Florida ${hh(now)} · actualizado hace ${edad ?? 0} s</span>
   <input type="hidden" name="volver" value="/resumen"><button class="btn">Actualizar</button></form></div>
 ${errores.length ? `<div class="aviso r">No se pudo cargar: ${esc(errores.join(', '))}. Revisa los logs de Render.</div>` : ''}
 ${kp6}

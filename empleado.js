@@ -21,7 +21,7 @@ const vencido = (p, hoy) => p.Estado === 'Abierto' && fechaValida(normalizarFech
 
 const CSS = `.fs-acc .btn{margin:0;} .em-sub{margin:-6px 0 14px;color:var(--gray-d);font-size:14.5px;}
 .em-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start;} @media(max-width:900px){.em-cols{grid-template-columns:1fr;}}
-.kpi small{font-weight:400;font-size:12px;color:var(--gray-d);} tr.venc td{background:#fef2f2;} tr.anu td{color:var(--gray);} .em-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 14px;}`;
+.kps small{display:block;font-weight:400;font-size:12px;color:var(--gray-d);} tr.venc td{background:#fef2f2;} tr.anu td{color:var(--gray);} .em-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 14px;}`;
 
 // ---------- pestaña Pendientes ----------
 async function tabPendientes(nombre, hoy) {
