@@ -18,7 +18,35 @@ const val = x => numero(x.Valor) || 0;
 const nombreIngreso = p => p.Tipo === 'Servicios' ? 'Servicios' : (p.Categoria || 'Otro ingreso');
 
 // secciones plegables y pestañas
-const sec = (titulo, cuerpo, abierta) => `<details class="sec"${abierta === true ? ' open' : ''}><summary>${titulo}</summary>${cuerpo}</details>`;
+// Fila de un panel: título corto, nota gris y monto a la derecha. vacia = en cero (gris, no se abre). tono: 'r' rojo, 'a' ámbar
+const sec = (titulo, cuerpo, abierta, o = {}) => {
+  const nota = o.nota ? ` <small class="nt">· ${o.nota}</small>` : '';
+  if (o.vacia) return `<div class="fl z"><div class="t"><span class="car"></span>${titulo}${nota}<span class="n">${o.valor || ''}</span></div></div>`;
+  return `<details class="fl"${abierta === true ? ' open' : ''}><summary><span class="car">▶</span>${titulo}${nota}<span class="n${o.tono ? ' ' + o.tono : ''}">${o.valor || ''}</span></summary><div class="its">${cuerpo}</div></details>`;
+};
+// Gráfico de barras: ingresos (oscuro) y egresos (gris) por mes, con la línea del neto; resalta el mes actual
+function grafico(mesI, mesE, actual) {
+  const W = 1200, x0 = 64, w = (W - x0 - 8) / 12, base = 200, alto = 180;
+  const netos = mesI.map((v, i) => r2(v - mesE[i]));
+  const tope = Math.max(1, ...mesI, ...mesE);
+  const paso = [100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000].find(p => tope / p <= 4) || 100000;
+  const max = Math.ceil(tope / paso) * paso, minN = Math.min(0, ...netos), y = v => base - (v / max) * alto;
+  const k = v => v >= 1000 ? '$' + (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'k' : '$' + v;
+  const bajo = minN < 0 ? Math.min(60, (-minN / max) * alto) + 8 : 0;
+  let s = '';
+  for (let v = 0; v <= max; v += paso) s += `<line x1="${x0}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}" stroke="#eef1f3"/><text x="${x0 - 10}" y="${y(v) + 4}" text-anchor="end">${k(v)}</text>`;
+  const pts = [];
+  MESES.forEach((m, i) => {
+    const cx = x0 + w * i + w / 2, cur = i === actual, hay = mesI[i] || mesE[i];
+    if (mesI[i]) s += `<rect x="${cx - 22}" y="${y(mesI[i])}" width="20" height="${base - y(mesI[i])}" rx="3" fill="${cur ? '#243746' : '#4a6072'}"><title>${m} · ingresos ${usd(mesI[i])}</title></rect>`;
+    if (mesE[i]) s += `<rect x="${cx + 2}" y="${y(mesE[i])}" width="20" height="${base - y(mesE[i])}" rx="3" fill="#c9d0d6"><title>${m} · egresos ${usd(mesE[i])}</title></rect>`;
+    s += `<text x="${cx}" y="${224 + bajo}" text-anchor="middle"${cur ? ' style="fill:#243746;font-weight:600"' : ''}>${m}</text>`;
+    if (hay) pts.push([cx, y(Math.max(netos[i], minN)), cur, netos[i], m]);
+  });
+  if (pts.length > 1) s += `<polyline points="${pts.map(p => p[0] + ',' + p[1]).join(' ')}" fill="none" stroke="#FFB600" stroke-width="2.5" stroke-linejoin="round"/>`;
+  pts.forEach(p => { s += `<circle cx="${p[0]}" cy="${p[1]}" r="${p[2] ? 5 : 3}" fill="${p[3] < 0 ? '#b91c1c' : '#FFB600'}" stroke="#fff" stroke-width="1.5"><title>${p[4]} · neto ${usd(p[3])}</title></circle>`; });
+  return `<svg viewBox="0 0 ${W} ${236 + bajo}" width="100%" role="img" aria-label="Ingresos y egresos por mes">${s}</svg>`;
+}
 let nTabs = 0;
 const pestanas = lista => {
   const id = 'tb' + (++nTabs);
@@ -49,7 +77,7 @@ function rangoDe(q, hoy) {
   let hasta = fechaValida(q.hasta) ? q.hasta : hoy;
   if (!fechaValida(q.hasta) && !fechaValida(q.desde)) { const [y, m] = hoy.split('-').map(Number); hasta = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); }
   if (desde > hasta) { const t = desde; desde = hasta; hasta = t; }
-  const anio = /^\d{4}$/.test(String(q.anio || '')) ? String(q.anio) : hoy.slice(0, 4);
+  const anio = /^\d{4}$/.test(String(q.anio || '')) ? String(q.anio) : hasta.slice(0, 4); // sin campo propio: el de la fecha final
   return { desde, hasta, anio };
 }
 
@@ -76,10 +104,11 @@ function reporteAging(cobros, d, tar, hoy) {
   d.libres.forEach(p => { const k = String(p.Pagador || '').trim() || '(sin pagador)'; favor[k] = r2((favor[k] || 0) + p._libre); });
   const fk = Object.keys(favor).sort((a, b) => favor[b] - favor[a]);
   const tfav = sumar(fk, k => favor[k]);
-  return sec('Antigüedad de cartera (por fecha del servicio, a hoy)', `
+  const totAging = r2(Object.values(porPag).reduce((a, v) => a + sumar(v, x => x), 0));
+  return sec('Antigüedad de cartera', `
     <h4>Por cliente (pagador)</h4>${tabla(porPag, 'Cliente')}<h4>Por sitio</h4>${tabla(porSitio, 'Sitio')}
     <h4>Saldo a favor (aparte, no se resta de la cartera)</h4>
-    ${fk.length ? `<div class="scroll"><table><tr><th>Cliente</th><th class="num">Saldo a favor</th></tr>${fk.map(k => `<tr><td>${esc(k)}</td><td class="num">${usd(favor[k])}</td></tr>`).join('')}<tr><td><b>Total</b></td><td class="num"><b>${usd(tfav)}</b></td></tr></table></div>` : '<p><small>Sin saldos a favor.</small></p>'}`, false);
+    ${fk.length ? `<div class="scroll"><table><tr><th>Cliente</th><th class="num">Saldo a favor</th></tr>${fk.map(k => `<tr><td>${esc(k)}</td><td class="num">${usd(favor[k])}</td></tr>`).join('')}<tr><td><b>Total</b></td><td class="num"><b>${usd(tfav)}</b></td></tr></table></div>` : '<p><small>Sin saldos a favor.</small></p>'}`, false, { nota: 'por cliente y sitio, a hoy', valor: usd(totAging), tono: totAging > 0 ? 'r' : '', vacia: totAging <= EPS && !fk.length });
 }
 
 async function paginaReportes(q, admin) {
@@ -151,31 +180,61 @@ async function paginaReportes(q, admin) {
   const mesAct = hoy.slice(0, 7);
   const [ay, am] = [+hoy.slice(0, 4), +hoy.slice(5, 7)];
   const finMes = new Date(Date.UTC(ay, am, 0)).toISOString().slice(0, 10);
-  const css = `.rep h3{margin:22px 0 6px;border-bottom:1px solid #ddd;padding-bottom:4px;} .rep h4{margin:12px 0 4px;} .rep .scroll{max-height:none;} .rep td,.rep th{padding:5px 8px;}
-    .sec{margin:14px 0;} .sec>summary{cursor:pointer;font-size:17px;font-weight:bold;padding:6px 0;border-bottom:1px solid #ddd;margin-bottom:8px;} .tbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
-    .ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;} .ctl label{font-size:13px;display:block;} .ctl input{padding:6px;border:1px solid #ccc;border-radius:6px;}`;
-  
-    return `${layout.head('Reportes', CSS + CSS_PAGOS + css, 'rep')}
-${layout.cabecera({ titulo: 'Reportes de cartera', seccion: 'cartera', activa: 'reportes', admin })}
-<div class="nav">
-  <a class="btn" href="/cartera/reportes?${esc(qsDe({ ...base, desde: mesAct + '-01', hasta: finMes }))}">Este mes</a>
-  <a class="btn" href="/cartera/reportes?${esc(qsDe({ ...base, desde: ay + '-01-01', hasta: ay + '-12-31', anio: String(ay) }))}">Este año</a></div>
-<form method="GET" action="/cartera/reportes"><div class="ctl">
-  <label>Desde<input type="date" name="desde" value="${esc(desde)}"></label><label>Hasta<input type="date" name="hasta" value="${esc(hasta)}"></label>
-  <label>Año (empleados y meses)<input type="number" name="anio" value="${esc(anio)}" min="2020" max="2100" style="width:90px"></label>
-  ${grupoChecks('metodo', 'Métodos', METODOS, sMet)}${grupoChecks('cuenta', 'Cuentas', CUENTAS, sCta)}
-  <button class="btn hoy">Aplicar</button></div></form>
-<div class="aviso">Los reportes usan la fecha de banco (efectivo en mano: su propia fecha). Lo que aún no tiene fecha de banco no entra en ingresos/egresos y se lista como pendiente. Cuentas y métodos marcados: ${sCta.length === CUENTAS.length && sMet.length === METODOS.length ? 'todos' : 'filtrado'}.</div>
+  const css = `.rep .its .scroll{margin:0 0 8px;} .rep td,.rep th{padding:6px 8px;} .rep td small{color:#c2c8cd;} .rep h4{margin:8px 0 4px;font-size:13.5px;font-weight:600;}
+    .rep .its p{margin:4px 0 8px;} .tbar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px;} .tbar .btn{padding:4px 10px;font-size:13px;}
+    .rfil{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 16px;background:none;border:0;padding:0;}
+    .rfil .sep{width:1px;height:24px;background:var(--line);margin:0 4px;}
+    .dd{position:relative;} .dd>summary{list-style:none;height:36px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border:1px solid #cdd3d9;border-radius:8px;background:#fff;font-size:14px;cursor:pointer;}
+    .dd>summary::-webkit-details-marker{display:none;} .dd>summary small{color:var(--gray-d);font-size:13px;}
+    .dd .lst{position:absolute;top:calc(100% + 4px);left:0;z-index:30;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(36,55,70,.18);padding:8px;min-width:220px;}
+    .dd .lst label{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px;font-size:14px;cursor:pointer;} .dd .lst label:hover{background:#f3f5f7;}
+    .graf{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 20px 8px;margin:0 0 12px;}
+    .graf h3{margin:0 0 8px;font-size:15px;font-weight:600;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;} .graf h3 small{font-weight:400;color:var(--gray-d);font-size:13px;}
+    .ley{margin-left:auto;display:flex;gap:16px;font-size:12.5px;color:var(--gray-d);font-weight:400;} .ley i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;}
+    .graf svg text{font-family:Inter,sans-serif;font-size:11px;fill:#8a949c;}
+    .pans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin:0 0 16px;} .pans .pan{margin:0;} .pan.ancho{grid-column:1/-1;}
+    @media(max-width:800px){.pans{grid-template-columns:1fr;}}`;
+  const todos = sCta.length === CUENTAS.length && sMet.length === METODOS.length;
+  const esMes = desde === mesAct + '-01' && hasta === finMes, esAnio = desde === ay + '-01-01' && hasta === ay + '-12-31';
+  const dd = (nombre, etiqueta, ops, sel, todasTxt) => `<details class="dd"><summary>${etiqueta} <small>${sel.length === ops.length ? todasTxt : sel.length + ' de ' + ops.length} ▾</small></summary><div class="lst">${ops.map(o => `<label><input type="checkbox" name="${nombre}" value="${esc(o)}"${sel.includes(o) ? ' checked' : ''}> ${esc(o)}</label>`).join('')}</div></details>`;
+  const tDep = sumar(enMano, val), tAcr = sumar(porAcreditar, val), tDeb = sumar(porDebitar, val), neto = r2(tIng - tEgr);
+  const nPag = n => n + (n === 1 ? ' pago' : ' pagos');
+  const ctas = CUENTAS.filter(c => sCta.includes(c)), mets = METODOS.filter(m => sMet.includes(m));
+  const totEmp = sumar(totMes, x => x), netoAnio = r2(sumar(mesI, x => x) - sumar(mesE, x => x));
 
-${sec(`Ingresos ${esc(desde)} a ${esc(hasta)}: ${usd(tIng)}`, pestanas([['Por cuenta y método', matriz(ingR, CUENTAS.filter(c => sCta.includes(c)), METODOS.filter(m => sMet.includes(m)), p => p.Cuenta_Destino, p => p.Metodo, val)], ['Por categoría', tcat(cat(ingR, nombreIngreso), tIng)]]))}
-${sec(`Egresos ${esc(desde)} a ${esc(hasta)}: ${usd(tEgr)}`, pestanas([['Por cuenta y método', matriz(egrR, CUENTAS.filter(c => sCta.includes(c)), METODOS.filter(m => sMet.includes(m)), e => e.Cuenta_Origen, e => e.Metodo, val)], ['Por categoría', tcat(cat(egrR, e => e.Categoria), tEgr)]]))}
-${sec('Movimiento por cuenta (conciliación)', `<div class="scroll"><table><tr><th>Cuenta</th><th class="num">Ingresos</th><th class="num">Egresos</th><th class="num">Neto</th></tr>${flujo}<tr><td><b>Total</b></td><td class="num"><b>${usd(tIng)}</b></td><td class="num"><b>${usd(tEgr)}</b></td><td class="num"><b>${usd(r2(tIng - tEgr))}</b></td></tr></table></div>`)}
-${sec(`Por depositar: efectivo en mano sin depositar — ${usd(sumar(enMano, val))} (${enMano.length})`, lista(enMano, 'Pagador', fIng), false)}
-${sec(`Ingresos por acreditar (cuenta de banco sin fecha de banco) — ${usd(sumar(porAcreditar, val))} (${porAcreditar.length})`, lista(porAcreditar, 'Pagador', fIng), false)}
-${sec(`Egresos por debitar — ${usd(sumar(porDebitar, val))} (${porDebitar.length})`, lista(porDebitar, 'Beneficiario / categoría', fEgr), false)}
-${sec(`Pagos a empleados ${esc(anio)} (enero a diciembre, sin importar la cuenta)`, tablaEmp + (nomPend.length ? `<p><small>Hay ${nomPend.length} pago(s) de nómina por debitar (${usd(sumar(nomPend, val))}) que aún no cuentan aquí.</small></p>` : '') + (sinPago.length ? `<p><small>Empleados activos sin pagos en ${esc(anio)}: ${esc(sinPago.join(', '))}.</small></p>` : ''))}
-${sec(`Ingresos vs egresos por mes — ${esc(anio)}`, pestanas([['Resumen', tablaMes], ['Ingresos por categoría', matMes(ing, nombreIngreso)], ['Egresos por categoría', matMes(egr, e => e.Categoria)]]))}
+    return `${layout.head('Reportes', CSS + CSS_PAGOS + css, 'rep')}
+${layout.cabecera({ titulo: 'Reportes — ' + desde + ' → ' + hasta, seccion: 'cartera', activa: 'reportes', admin })}
+<form class="filtros rfil" method="GET" action="/cartera/reportes">
+  <a class="btn${esMes ? ' hoy' : ''}" href="/cartera/reportes?${esc(qsDe({ ...base, anio: '', desde: mesAct + '-01', hasta: finMes }))}">Este mes</a>
+  <a class="btn${esAnio ? ' hoy' : ''}" href="/cartera/reportes?${esc(qsDe({ ...base, anio: '', desde: ay + '-01-01', hasta: ay + '-12-31' }))}">Este año</a><span class="sep"></span>
+  <input type="date" name="desde" value="${esc(desde)}" aria-label="Desde"><span style="color:var(--gray-d)">→</span><input type="date" name="hasta" value="${esc(hasta)}" aria-label="Hasta"><span class="sep"></span>
+  ${dd('metodo', 'Métodos', METODOS, sMet, 'todos')}${dd('cuenta', 'Cuentas', CUENTAS, sCta, 'todas')}
+</form>
+${layout.kpis([['Ingresos', usd(tIng)], ['Egresos', usd(tEgr)], ['Neto', usd(neto), neto < 0 ? 'neg' : ''], ['Por depositar', usd(tDep), tDep > EPS ? 'a' : ''], ['Por acreditar', usd(tAcr), tAcr > EPS ? 'a' : ''], ['Por debitar', usd(tDeb)]])}
+<div class="graf"><h3>Ingresos vs egresos ${esc(anio)} <small>por mes, fecha de banco${todos ? '' : ' · con filtro de cuentas o métodos'}</small>
+  <span class="ley"><span><i style="background:#4a6072"></i>Ingresos</span><span><i style="background:#c9d0d6"></i>Egresos</span><span><i style="background:#FFB600;height:3px;vertical-align:3px"></i>Neto</span></span></h3>
+  ${grafico(mesI, mesE, anio === hoy.slice(0, 4) ? +hoy.slice(5, 7) - 1 : -1)}</div>
+<details class="ayuda"><summary>Cómo se calcula</summary><ul>
+<li>Se usa la fecha de banco; el efectivo en mano usa su propia fecha</li>
+<li>Lo que aún no tiene fecha de banco no entra en ingresos ni egresos y aparece en Pendientes de banco</li>
+<li>Pendientes de banco y el análisis del año no dependen de las fechas Desde y Hasta</li></ul></details>
+<div class="pans">
+<div class="pan"><h3>Movimiento del período</h3>
+${sec('Ingresos', pestanas([['Por cuenta y método', matriz(ingR, ctas, mets, p => p.Cuenta_Destino, p => p.Metodo, val)], ['Por categoría', tcat(cat(ingR, nombreIngreso), tIng)]]), tIng > EPS, { nota: 'por cuenta y método', valor: usd(tIng), vacia: tIng <= EPS })}
+${sec('Egresos', pestanas([['Por cuenta y método', matriz(egrR, ctas, mets, e => e.Cuenta_Origen, e => e.Metodo, val)], ['Por categoría', tcat(cat(egrR, e => e.Categoria), tEgr)]]), false, { nota: 'por cuenta y método', valor: usd(tEgr), vacia: tEgr <= EPS })}
+${sec('Conciliación por cuenta', `<div class="scroll"><table><tr><th>Cuenta</th><th class="num">Ingresos</th><th class="num">Egresos</th><th class="num">Neto</th></tr>${flujo}<tr><td><b>Total</b></td><td class="num"><b>${usd(tIng)}</b></td><td class="num"><b>${usd(tEgr)}</b></td><td class="num"><b>${usd(neto)}</b></td></tr></table></div>`, false, { valor: usd(neto), tono: neto < 0 ? 'r' : '', vacia: tIng <= EPS && tEgr <= EPS })}
+</div>
+<div class="pan"><h3>Pendientes de banco</h3>
+${sec('Efectivo por depositar', lista(enMano, 'Pagador', fIng), false, { nota: nPag(enMano.length), valor: usd(tDep), tono: 'a', vacia: !enMano.length })}
+${sec('Ingresos por acreditar', lista(porAcreditar, 'Pagador', fIng), false, { nota: nPag(porAcreditar.length) + ' sin fecha de banco', valor: usd(tAcr), tono: 'a', vacia: !porAcreditar.length })}
+${sec('Egresos por debitar', lista(porDebitar, 'Beneficiario / categoría', fEgr), false, { nota: nPag(porDebitar.length), valor: usd(tDeb), vacia: !porDebitar.length })}
+</div>
+<div class="pan ancho"><h3>Análisis ${esc(anio)}</h3>
+${sec('Pagos a empleados', tablaEmp + (nomPend.length ? `<p><small style="color:var(--gray-d)">Hay ${nomPend.length} pago(s) de nómina por debitar (${usd(sumar(nomPend, val))}) que aún no cuentan aquí.</small></p>` : '') + (sinPago.length ? `<p><small style="color:var(--gray-d)">Empleados activos sin pagos en ${esc(anio)}: ${esc(sinPago.join(', '))}.</small></p>` : ''), false, { nota: 'por mes, sin importar la cuenta', valor: usd(totEmp) })}
+${sec('Ingresos y egresos por mes', pestanas([['Resumen', tablaMes], ['Ingresos por categoría', matMes(ing, nombreIngreso)], ['Egresos por categoría', matMes(egr, e => e.Categoria)]]), false, { nota: 'resumen y por categoría', valor: usd(netoAnio) + ' neto', tono: netoAnio < 0 ? 'r' : '' })}
 ${aging}
+</div>
+</div>
 <script>${SCRIPT_TABS}</script>
 </body></html>`;
 }

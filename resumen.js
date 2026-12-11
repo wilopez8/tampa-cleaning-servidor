@@ -160,18 +160,7 @@ const masQue = (total, mostrados) => total > mostrados ? `<p class="vacio">y ${t
 const CSS_RES = `
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin:0 0 16px;}
 @media(max-width:800px){.cols{grid-template-columns:1fr;}}
-.pan{background:#fff;border:1px solid var(--line);border-radius:12px;margin:0 0 16px;} .cols .pan{margin:0;}
-.pan h3{margin:0;padding:12px 16px;font-size:15px;font-weight:600;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:baseline;}
-.pan h3 small{font-weight:400;font-size:13px;color:var(--gray-d);} .pan h3 a{margin-left:auto;font-size:13px;font-weight:500;}
-.fl{border-top:1px solid #eef1f3;} .pan h3+.fl{border-top:0;}
-.fl>summary,.fl>.t{list-style:none;display:flex;align-items:center;gap:8px;padding:10px 16px;font-size:14px;}
-.fl>summary{cursor:pointer;} .fl>summary::-webkit-details-marker{display:none;} .fl>summary:hover{background:#fafbfc;}
-.fl .n{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap;} .fl .n.r{color:#b91c1c;}
-.fl .nt{color:var(--gray-d);font-size:12.5px;}
-.fl .car{width:12px;color:var(--gray);font-size:10px;transition:transform .15s;} .fl[open] .car{transform:rotate(90deg);}
-.fl.z{color:#9aa3ab;} .fl.z .n{color:#c2c8cd;font-weight:400;}
-.dot{width:8px;height:8px;border-radius:50%;flex:none;}
-.its{padding:0 16px 8px 36px;} .fl>.pie{padding:0 16px 12px 36px;}
+.cols .pan{margin:0;}
 .it{border-left:3px solid #cdd3d9;padding:4px 12px;margin:0 0 8px;line-height:1.35;font-size:13.5px;}
 .it.verde{border-left-color:#16a34a;} .it.amarillo{border-left-color:#eab308;} .it.rojo{border-left-color:#dc2626;}
 .it .ds{font-size:13px;font-weight:500;} .it.verde .ds{color:#15803d;} .it.amarillo .ds{color:#8a6100;} .it.rojo .ds{color:#b91c1c;} .it a.ver{font-size:12.5px;font-weight:600;white-space:nowrap;}
