@@ -38,14 +38,22 @@ function grafico(mesI, mesE, actual) {
   const pts = [];
   MESES.forEach((m, i) => {
     const cx = x0 + w * i + w / 2, cur = i === actual, hay = mesI[i] || mesE[i];
-    if (mesI[i]) s += `<rect x="${cx - 22}" y="${y(mesI[i])}" width="20" height="${base - y(mesI[i])}" rx="3" fill="${cur ? '#243746' : '#4a6072'}"><title>${m} · ingresos ${usd(mesI[i])}</title></rect>`;
-    if (mesE[i]) s += `<rect x="${cx + 2}" y="${y(mesE[i])}" width="20" height="${base - y(mesE[i])}" rx="3" fill="#c9d0d6"><title>${m} · egresos ${usd(mesE[i])}</title></rect>`;
+    if (mesI[i]) s += `<rect x="${cx - 22}" y="${y(mesI[i])}" width="20" height="${base - y(mesI[i])}" rx="3" fill="${cur ? '#243746' : '#4a6072'}"></rect>`;
+    if (mesE[i]) s += `<rect x="${cx + 2}" y="${y(mesE[i])}" width="20" height="${base - y(mesE[i])}" rx="3" fill="#c9d0d6"></rect>`;
     s += `<text x="${cx}" y="${224 + bajo}" text-anchor="middle"${cur ? ' style="fill:#243746;font-weight:600"' : ''}>${m}</text>`;
     if (hay) pts.push([cx, y(Math.max(netos[i], minN)), cur, netos[i], m]);
   });
+  MESES.forEach((m, i) => { s += `<rect class="zona" x="${x0 + w * i}" y="0" width="${w}" height="${base + 4}" fill="transparent" data-m="${m}" data-i="${usd(mesI[i])}" data-e="${usd(mesE[i])}" data-n="${usd(netos[i])}" data-neg="${netos[i] < 0 ? 1 : ''}" data-cx="${(x0 + w * i + w / 2) / W}"/>`; });
   if (pts.length > 1) s += `<polyline points="${pts.map(p => p[0] + ',' + p[1]).join(' ')}" fill="none" stroke="#FFB600" stroke-width="2.5" stroke-linejoin="round"/>`;
-  pts.forEach(p => { s += `<circle cx="${p[0]}" cy="${p[1]}" r="${p[2] ? 5 : 3}" fill="${p[3] < 0 ? '#b91c1c' : '#FFB600'}" stroke="#fff" stroke-width="1.5"><title>${p[4]} · neto ${usd(p[3])}</title></circle>`; });
-  return `<svg viewBox="0 0 ${W} ${236 + bajo}" width="100%" role="img" aria-label="Ingresos y egresos por mes">${s}</svg>`;
+  pts.forEach(p => { s += `<circle cx="${p[0]}" cy="${p[1]}" r="${p[2] ? 5 : 3}" fill="${p[3] < 0 ? '#b91c1c' : '#FFB600'}" stroke="#fff" stroke-width="1.5"/>`; });
+  const zonas = s.match(/<rect class="zona"[^>]*\/>/g).join(''); s = s.replace(/<rect class="zona"[^>]*\/>/g, '');
+  return `<div class="gwrap"><svg viewBox="0 0 ${W} ${236 + bajo}" width="100%" role="img" aria-label="Ingresos y egresos por mes">${s}${zonas}</svg><div class="gtip" hidden></div></div>
+<script>(function(){var w=document.currentScript.previousElementSibling,t=w.querySelector('.gtip');
+w.querySelectorAll('.zona').forEach(function(z){z.addEventListener('mouseenter',function(){var d=z.dataset;
+t.innerHTML='<b>'+d.m+'</b><span><i style="background:#4a6072"></i>Ingresos</span><em>'+d.i+'</em><span><i style="background:#c9d0d6"></i>Egresos</span><em>'+d.e+'</em><span><i style="background:#FFB600"></i>Neto</span><em'+(d.neg?' class="neg"':'')+'>'+d.n+'</em>';
+t.hidden=false;var x=parseFloat(d.cx)*w.clientWidth;t.style.left=Math.min(Math.max(x-t.offsetWidth/2,0),w.clientWidth-t.offsetWidth)+'px';
+w.querySelectorAll('.zona').forEach(function(o){o.setAttribute('fill','transparent');});z.setAttribute('fill','rgba(36,55,70,.04)');});});
+w.addEventListener('mouseleave',function(){t.hidden=true;w.querySelectorAll('.zona').forEach(function(o){o.setAttribute('fill','transparent');});});})();</script>`;
 }
 let nTabs = 0;
 const pestanas = lista => {
@@ -72,13 +80,17 @@ async function datosReportes() {
   return { pg, eg, cobros: armar(cs, nv), tar, emps };
 }
 
+// Período por mes (?anio=2026&m=12) o año completo (?anio=2026&m=todo). Enlaces viejos con ?desde= abren el mes de esa fecha.
 function rangoDe(q, hoy) {
-  let desde = fechaValida(q.desde) ? q.desde : hoy.slice(0, 7) + '-01';
-  let hasta = fechaValida(q.hasta) ? q.hasta : hoy;
-  if (!fechaValida(q.hasta) && !fechaValida(q.desde)) { const [y, m] = hoy.split('-').map(Number); hasta = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); }
-  if (desde > hasta) { const t = desde; desde = hasta; hasta = t; }
-  const anio = /^\d{4}$/.test(String(q.anio || '')) ? String(q.anio) : hasta.slice(0, 4); // sin campo propio: el de la fecha final
-  return { desde, hasta, anio };
+  let anio = /^\d{4}$/.test(String(q.anio || '')) ? String(q.anio) : '';
+  let m = String(q.m || '');
+  if (!anio && fechaValida(q.desde)) { anio = q.desde.slice(0, 4); m = q.desde.slice(5, 7); }
+  if (!anio) anio = hoy.slice(0, 4);
+  const todo = m === 'todo';
+  if (!todo && !/^(0[1-9]|1[0-2])$/.test(m)) m = anio === hoy.slice(0, 4) ? hoy.slice(5, 7) : '12';
+  const desde = todo ? anio + '-01-01' : anio + '-' + m + '-01';
+  const hasta = todo ? anio + '-12-31' : new Date(Date.UTC(+anio, +m, 0)).toISOString().slice(0, 10);
+  return { desde, hasta, anio, m: todo ? 'todo' : m };
 }
 
 function reporteAging(cobros, d, tar, hoy) {
@@ -113,7 +125,7 @@ function reporteAging(cobros, d, tar, hoy) {
 
 async function paginaReportes(q, admin) {
   const hoy = hoyFlorida();
-  const { desde, hasta, anio } = rangoDe(q, hoy);
+  const { desde, hasta, anio, m } = rangoDe(q, hoy);
   const sMet = seleccion(q, 'metodo', METODOS), sCta = seleccion(q, 'cuenta', CUENTAS);
   const { pg, eg, cobros, tar, emps } = await datosReportes();
 
@@ -176,7 +188,7 @@ async function paginaReportes(q, admin) {
   const fEgr = { fecha: e => normalizarFecha(e.Fecha_Pago), quien: e => e.Beneficiario || e.Categoria, cuenta: e => e.Cuenta_Origen };
 
   const aging = reporteAging(cobros, pg, tar, hoy);
-  const base = { desde, hasta, anio, metodo: sMet.length === METODOS.length ? '' : sMet, cuenta: sCta.length === CUENTAS.length ? '' : sCta };
+  const base = { metodo: sMet.length === METODOS.length ? '' : sMet, cuenta: sCta.length === CUENTAS.length ? '' : sCta };
   const mesAct = hoy.slice(0, 7);
   const [ay, am] = [+hoy.slice(0, 4), +hoy.slice(5, 7)];
   const finMes = new Date(Date.UTC(ay, am, 0)).toISOString().slice(0, 10);
@@ -192,10 +204,18 @@ async function paginaReportes(q, admin) {
     .graf h3{margin:0 0 8px;font-size:15px;font-weight:600;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;} .graf h3 small{font-weight:400;color:var(--gray-d);font-size:13px;}
     .ley{margin-left:auto;display:flex;gap:16px;font-size:12.5px;color:var(--gray-d);font-weight:400;} .ley i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;}
     .graf svg text{font-family:Inter,sans-serif;font-size:11px;fill:#8a949c;}
+    .gwrap{position:relative;} .zona{cursor:default;}
+    .gtip{position:absolute;top:0;pointer-events:none;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(36,55,70,.15);padding:8px 12px;font-size:13px;display:grid;grid-template-columns:auto auto;gap:2px 16px;min-width:180px;}
+    .gtip b{grid-column:1/-1;font-weight:600;margin-bottom:2px;} .gtip span{color:var(--gray-d);} .gtip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;}
+    .gtip em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;font-weight:500;} .gtip em.neg{color:#b91c1c;}
     .pans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin:0 0 16px;} .pans .pan{margin:0;} .pan.ancho{grid-column:1/-1;}
     @media(max-width:800px){.pans{grid-template-columns:1fr;}}`;
   const todos = sCta.length === CUENTAS.length && sMet.length === METODOS.length;
-  const esMes = desde === mesAct + '-01' && hasta === finMes, esAnio = desde === ay + '-01-01' && hasta === ay + '-12-31';
+  const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const url = (a, mm) => '/cartera/reportes?' + esc(qsDe({ anio: String(a), m: mm, ...base }));
+  const mover = d => { if (m === 'todo') return url(+anio + d, 'todo'); const t = (+anio) * 12 + (+m - 1) + d; return url(Math.floor(t / 12), String(t % 12 + 1).padStart(2, '0')); };
+  const periodo = m === 'todo' ? 'Año ' + anio : MESES_L[+m - 1][0].toUpperCase() + MESES_L[+m - 1].slice(1) + ' de ' + anio;
+  const anios = []; for (let a = Math.min(+anio, 2024); a <= Math.max(+anio, ay + 1); a++) anios.push(a);
   const dd = (nombre, etiqueta, ops, sel, todasTxt) => `<details class="dd"><summary>${etiqueta} <small>${sel.length === ops.length ? todasTxt : sel.length + ' de ' + ops.length} ▾</small></summary><div class="lst">${ops.map(o => `<label><input type="checkbox" name="${nombre}" value="${esc(o)}"${sel.includes(o) ? ' checked' : ''}> ${esc(o)}</label>`).join('')}</div></details>`;
   const tDep = sumar(enMano, val), tAcr = sumar(porAcreditar, val), tDeb = sumar(porDebitar, val), neto = r2(tIng - tEgr);
   const nPag = n => n + (n === 1 ? ' pago' : ' pagos');
@@ -203,11 +223,12 @@ async function paginaReportes(q, admin) {
   const totEmp = sumar(totMes, x => x), netoAnio = r2(sumar(mesI, x => x) - sumar(mesE, x => x));
 
     return `${layout.head('Reportes', CSS + CSS_PAGOS + css, 'rep')}
-${layout.cabecera({ titulo: 'Reportes — ' + desde + ' → ' + hasta, seccion: 'cartera', activa: 'reportes', admin })}
+${layout.cabecera({ titulo: 'Reportes — ' + periodo, seccion: 'cartera', activa: 'reportes', admin })}
 <form class="filtros rfil" method="GET" action="/cartera/reportes">
-  <a class="btn${esMes ? ' hoy' : ''}" href="/cartera/reportes?${esc(qsDe({ ...base, anio: '', desde: mesAct + '-01', hasta: finMes }))}">Este mes</a>
-  <a class="btn${esAnio ? ' hoy' : ''}" href="/cartera/reportes?${esc(qsDe({ ...base, anio: '', desde: ay + '-01-01', hasta: ay + '-12-31' }))}">Este año</a><span class="sep"></span>
-  <input type="date" name="desde" value="${esc(desde)}" aria-label="Desde"><span style="color:var(--gray-d)">→</span><input type="date" name="hasta" value="${esc(hasta)}" aria-label="Hasta"><span class="sep"></span>
+  <a class="btn" href="${mover(-1)}" title="Anterior">←</a><b style="min-width:150px;text-align:center;font-weight:600">${esc(periodo)}</b><a class="btn" href="${mover(1)}" title="Siguiente">→</a><span class="sep"></span>
+  <select name="m" aria-label="Mes">${MESES_L.map((n, i) => { const v = String(i + 1).padStart(2, '0'); return `<option value="${v}"${m === v ? ' selected' : ''}>${n[0].toUpperCase() + n.slice(1)}</option>`; }).join('')}<option value="todo"${m === 'todo' ? ' selected' : ''}>Todo el año</option></select>
+  <select name="anio" aria-label="Año">${anios.map(a => `<option${String(a) === anio ? ' selected' : ''}>${a}</option>`).join('')}</select>
+  <a class="btn${m === 'todo' ? ' hoy' : ''}" href="${url(anio, 'todo')}">Todo el año</a>${anio + '-' + m !== mesAct ? `<a class="btn" href="${url(ay, mesAct.slice(5))}">Mes actual</a>` : ''}<span class="sep"></span>
   ${dd('metodo', 'Métodos', METODOS, sMet, 'todos')}${dd('cuenta', 'Cuentas', CUENTAS, sCta, 'todas')}
 </form>
 ${layout.kpis([['Ingresos', usd(tIng)], ['Egresos', usd(tEgr)], ['Neto', usd(neto), neto < 0 ? 'neg' : ''], ['Por depositar', usd(tDep), tDep > EPS ? 'a' : ''], ['Por acreditar', usd(tAcr), tAcr > EPS ? 'a' : ''], ['Por debitar', usd(tDeb)]])}
