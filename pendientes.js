@@ -574,7 +574,7 @@ ${avisoPre}
 <div class="acc-nuevo"><button class="btn" id="mas">+ Fila</button><button class="btn" id="gu">Guardar borrador</button><button class="btn hoy" id="en">Guardar y enviar al equipo</button><span id="msg" class="mal"></span></div></details>
 <form class="filtros" method="GET" action="/pendientes">${sel('responsable', 'Todos los responsables', resp, f.responsable)}${sel('estado', 'Todos los estados', ['Abierto', 'Resuelto', 'Cancelado'], f.estado)}
 ${sel('tipo', 'Todos los tipos', TIPOS, f.tipo)}<label><input type="checkbox" name="vencidos" value="1"${f.venc ? ' checked' : ''}> Solo vencidos</label>
-<button class="btn hoy">Filtrar</button> <a class="btn" href="/pendientes?estado=">Todos</a> <a class="btn" href="/pendientes">Limpiar</a>
+<a class="btn" href="/pendientes?estado=">Todos</a> <a class="btn" href="/pendientes">Limpiar</a>
 ${f.responsable ? `<button type="button" class="btn" onclick="tpRecordarEmp(${esc(js(f.responsable))})">Recordar los abiertos de ${esc(f.responsable)}</button>` : ''}</form>
 ${avisoId}
 <table><tr><th>ID</th><th>Tipo</th><th>Pendiente</th><th>Cliente</th><th>Responsable</th><th>Fecha</th><th>Estado</th><th>Acciones</th></tr>${rows}</table>

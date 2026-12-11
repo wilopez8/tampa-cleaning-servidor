@@ -101,4 +101,14 @@
       if (!ab[i].contains(e.target) || dentroLista) { ab[i].removeAttribute('open'); }
     }
   });
+
+  // filtros: se aplican solos al cambiar una lista, casilla o fecha; en los campos de texto, con Enter
+  document.addEventListener('change', function (e) {
+    var f = e.target.form;
+    if (f && f.classList.contains('filtros') && (f.method || '').toLowerCase() === 'get' && e.target.type !== 'text' && e.target.type !== 'search') { f.submit(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    var f = e.target.form;
+    if (e.key === 'Enter' && f && f.classList.contains('filtros') && (f.method || '').toLowerCase() === 'get' && /^(text|search)$/.test(e.target.type)) { e.preventDefault(); f.submit(); }
+  });
 })();

@@ -315,7 +315,7 @@ ${porPagar.length ? `<div class="scroll"><table><tr><th>Semana</th><th>Empleado<
 <form class="filtros" method="GET" action="/cartera/egresos"><input type="hidden" name="mes" value="${esc(mes)}">
   ${sel('tipo', 'Todos los tipos', [TIPO_NOM, TIPO_GASTO], fTipo)}${sel('categoria', 'Todas las categorías', ['Nómina', ...CATEGORIAS], fCat)}${sel('estado', 'Todos los estados', ['Activo', 'Anulado', 'Por debitar'], fEst)}
   ${grupoChecks('metodo', 'Métodos', METODOS, sMet)}${grupoChecks('cuenta', 'Cuentas', CUENTAS, sCta)}
-  <button class="btn">Filtrar</button> <a class="btn" href="${esc(u({ tipo: '', categoria: '', metodo: '', cuenta: '', estado: '' }))}">Limpiar</a></form>
+  <a class="btn" href="${esc(u({ tipo: '', categoria: '', metodo: '', cuenta: '', estado: '' }))}">Limpiar</a></form>
 <div class="scroll g"><table><tr><th>Pagado</th><th>Beneficiario / concepto</th><th>Método y cuenta</th><th class="num">Valor</th><th>Banco</th><th>Estado</th></tr>${filas}</table></div>
 ${dialogos(emps)}
 ${abrirPagar}

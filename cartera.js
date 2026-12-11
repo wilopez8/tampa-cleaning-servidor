@@ -471,7 +471,7 @@ ${soloClientes ? `<input type="search" placeholder="Buscar cliente..." oninput="
 ${soloClientes ? '' : `${layout.kpis([['Servicios ejecutados', G.n], ['Valor servicios', usd(G.base)], ['Novedades', usd(G.nov)], ['Total a cobrar', usd(r2(G.base + G.nov))], ['Cobrado', usd(r2(G.cob))], ['Saldo', usd(r2(G.sal)), G.sal > 0.004 ? 'neg' : '']])}
 <form class="filtros" method="GET" action="/cartera"><input type="hidden" name="mes" value="${esc(mes)}">
   <input type="search" name="cliente" list="lstCli" value="${esc(fCli)}" placeholder="Buscar cliente..." autocomplete="off" onchange="this.form.submit()" style="padding:7px;border:1px solid #ccc;border-radius:6px;font-size:14px;width:260px;"><datalist id="lstCli">${clientes.map(k => `<option value="${esc(k)}">`).join('')}</datalist>${sel('estado', 'Todos los estados', ESTADOS, fEst)}
-  <button class="btn">Filtrar</button> <a class="btn" href="${esc(url({ cliente: '', estado: '' }))}">Limpiar</a></form>
+  <a class="btn" href="${esc(url({ cliente: '', estado: '' }))}">Limpiar</a></form>
 <div class="scroll g"><table class="tf"><tr><th>Fecha</th><th>Cliente / pago</th><th>Empleados</th><th>Estado</th><th class="num">Valor</th><th>Novedades</th><th class="num">Total</th><th>Pago</th><th>Acciones</th></tr>${filasDet}</table></div>`}
 <dialog id="dlg"><h3 id="dt" style="margin-top:0;"></h3>
   <label id="rt">Tipo<select id="dtipo" onchange="tcTipo()">${TIPOS_NV.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>

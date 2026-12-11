@@ -452,7 +452,7 @@ ${layout.cabecera({ titulo: 'Ingresos — ' + etiqueta, seccion: 'cartera', acti
 <div class="aviso" style="background:#f0fdf4;">Activos en el filtro: <b>${act.length}</b> · <b>${usd(suma(act))}</b> (servicios ${usd(suma(serv))} · otros ingresos ${usd(suma(otros))}) · por depositar <b>${usd(suma(porDep))}</b> (${porDep.length}) · saldo a favor sin aplicar <b>${usd(libreTot)}</b></div>
 <form class="filtros" method="GET" action="/cartera/pagos"><input type="hidden" name="mes" value="${esc(mes)}">
   ${sel('tipo', 'Todos los tipos', [TIPO_SERV, TIPO_OTRO], fTipo)}${sel('estado', 'Todos los estados', ['Activo', 'Anulado', 'Por depositar'], fEst)}${grupoChecks('metodo', 'Métodos', METODOS, sMet)}${grupoChecks('cuenta', 'Cuentas', CUENTAS, sCta)}
-  <button class="btn">Filtrar</button> <a class="btn" href="${esc(u({ metodo: '', cuenta: '', estado: '', tipo: '' }))}">Limpiar</a></form>
+  <a class="btn" href="${esc(u({ metodo: '', cuenta: '', estado: '', tipo: '' }))}">Limpiar</a></form>
 ${tablaPagos(vis, d, cobMap)}
 ${dialogoPago(ctx.todos, d, ctx.tar)}
 </body></html>`;

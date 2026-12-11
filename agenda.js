@@ -334,7 +334,7 @@ ${franja}
 <form class="filtros" method="GET" action="/agenda"><input type="hidden" name="fecha" value="${fecha}">
   ${sel('cliente', 'Todos los clientes', unicos('Cliente'))}${sel('empleado', 'Todos los empleados', unicos('Empleado'))}
   ${sel('estado', 'Todos los estados', ESTADOS)}${sel('tipo', 'Todos los tipos', ['Limpieza', 'Inspeccion'])}
-  <button class="btn">Filtrar</button> <a class="btn" href="/agenda?fecha=${fecha}">Limpiar</a>${ed ? '<button type="button" class="btn guardar" id="srvnuevo" style="margin-left:auto">+ Agregar servicio</button>' : ''}</form>
+  <a class="btn" href="/agenda?fecha=${fecha}">Limpiar</a>${ed ? '<button type="button" class="btn guardar" id="srvnuevo" style="margin-left:auto">+ Agregar servicio</button>' : ''}</form>
 <table><tr><th>Horario</th><th>Tipo</th><th>Cliente</th><th>Empleados</th><th>Estado</th><th style="width:48px"></th></tr>${filasHtml}</table>
 <script>document.addEventListener('click',function(e){var tr=e.target.closest&&e.target.closest('tr.srv');if(!tr||e.target.closest('a,button,details,input,select'))return;tcDetalle(tr.dataset.det);});</script>${cartera.dialogoNovedad()}${notas.dialogoNota(notas.mapaServicios(delDia))}
 ${abrirId}
