@@ -12,6 +12,11 @@ function fechaValida(t) {
 }
 function sumarDias(f, n) { const d = new Date(f + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function inicioSemana(f) { return sumarDias(f, -((new Date(f + 'T00:00:00Z').getUTCDay() + 6) % 7)); }
+const DIAS_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function fechaLarga(f) { const d = new Date(f + 'T00:00:00Z'); const t = DIAS_L[d.getUTCDay()]; return t[0].toUpperCase() + t.slice(1) + ' ' + d.getUTCDate() + ' de ' + MESES[d.getUTCMonth()] + ' de ' + d.getUTCFullYear(); }
+// Un servicio = cliente + tipo en el día
+const claveSrv = r => tipoDe(r) + '|' + r.Cliente;
 function diaSemana(f) { return DIAS[new Date(f + 'T00:00:00Z').getUTCDay()]; }
 
 function normalizarFecha(valor) {
@@ -150,10 +155,26 @@ a{color:#1d4ed8;text-decoration:none;}
 .nav{display:flex;gap:8px;align-items:center;margin-bottom:12px;}
 .btn{background:#fff;border:1px solid #ccc;border-radius:6px;padding:7px 12px;font-size:14px;cursor:pointer;color:#222;}
 .hoy{background:#2e7d32;color:#fff;border-color:#2e7d32;}
-.semana{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-bottom:14px;}
-.dia{background:#fff;border:2px solid #e5e7eb;border-radius:8px;padding:8px;text-align:center;color:#222;font-size:13px;}
-.dia.sel{border-color:#1d4ed8;} .dia b{display:block;font-size:18px;}
-.punto{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:4px;}
+.semana{display:flex;gap:4px;align-items:stretch;margin-bottom:16px;}
+.semana>.btn{display:flex;align-items:center;}
+.dia{flex:1;min-width:0;height:52px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:0 12px;display:flex;flex-direction:column;justify-content:center;color:var(--navy);font-size:12px;}
+.dia:hover{border-color:#b9c2ca;text-decoration:none;}
+.dia b{font-size:14px;font-weight:500;display:flex;align-items:center;gap:6px;} .dia span.n{color:#8a949c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.dia .pa{color:#a35f00;}
+.dia.sel{background:var(--navy);border-color:var(--navy);color:#fff;} .dia.sel span.n{color:#c3ced8;} .dia.sel .pa{color:var(--amber);}
+.punto{display:inline-block;width:8px;height:8px;border-radius:50%;}
+.kps{display:flex;background:#fff;border:1px solid var(--line);border-radius:12px;margin:0 0 16px;overflow-x:auto;}
+.kps>*{flex:1;min-width:110px;padding:12px 16px;border-left:1px solid var(--line);color:var(--navy);}
+.kps>*:first-child{border-left:0;} .kps a:hover{background:#fafbfc;text-decoration:none;}
+.kps span{display:block;font-size:13px;color:var(--gray-d);} .kps b{font-size:20px;font-weight:500;font-variant-numeric:tabular-nums;}
+.kps .z b{color:#c2c8cd;} .kps .a b{color:#b45309;} .kps .r b{color:#b91c1c;}
+.sub{display:block;font-size:14px;font-weight:400;color:var(--gray-d);margin-top:4px;}
+.vivo{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--gray-d);}
+.vivo i{width:8px;height:8px;border-radius:50%;background:#22a05a;box-shadow:0 0 0 3px rgba(34,160,90,.15);}
+.hr{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.emp-l{display:flex;gap:16px;justify-content:space-between;max-width:210px;} .emp-l .hr{color:var(--gray-d);}
+tr.srv{cursor:pointer;} .mnu>summary.mas{border:0;background:none;font-size:18px;line-height:1;padding:4px 8px;color:var(--gray-d);}
+.mnu>summary.mas:hover{background:#eef1f3;}
 .ok{background:#16a34a;} .pendiente{background:#eab308;} .alerta{background:#dc2626;} .vacio{background:#d1d5db;}
 .aviso{background:#eef2ff;border-radius:6px;padding:8px 12px;font-size:14px;margin-bottom:12px;}
 .filtros{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;}
@@ -169,7 +190,7 @@ details{background:#fff;margin:0;} summary{cursor:pointer;color:#1d4ed8;font-siz
 .bloque h4{margin:0 0 6px;font-size:13px;color:#555;}
 .par{font-size:13px;margin:3px 0;white-space:pre-wrap;} .par span{color:#777;display:block;font-size:11px;}
 .vacio{font-size:12px;color:#999;}
-.emp-l{margin:2px 0;white-space:nowrap;} .emp-l small{color:#666;}
+.emp-l{margin:2px 0;white-space:nowrap;}
 .det-emp{margin:10px 4px 0;font-size:13px;}`;
 
 async function paginaAgenda(query, admin) {
@@ -227,10 +248,11 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
   const tira = Array.from({ length: 7 }, (_, i) => {
     const d = sumarDias(lunes, i);
     const regs = filasSemana.filter(r => r._fecha === d);
-    const n = regs.filter(r => r._estado !== 'Cancelado' && r._estado !== 'Por asignar').length;
-    const pa = regs.filter(r => r._estado === 'Por asignar').length;
+    const n = new Set(regs.filter(r => r._estado !== 'Cancelado' && r._estado !== 'Por asignar').map(claveSrv)).size;
+    const pa = new Set(regs.filter(r => r._estado === 'Por asignar').map(claveSrv)).size;
     const est = estadoDia(regs, d, hoy);
-    return `<a class="dia${d === fecha ? ' sel' : ''}" href="/agenda?fecha=${d}">${diaSemana(d)}<b>${d.slice(8)}</b>${n} serv.<span class="punto ${est}" title="${est}"></span>${pa ? `<small style="display:block;color:#92400e">${pa} por asignar</small>` : ''}</a>`;
+    const txt = [n ? n + (n === 1 ? ' servicio' : ' servicios') : (pa ? '' : 'Sin servicios'), pa ? `<span class="pa">${pa} por asignar</span>` : ''].filter(Boolean).join(' · ');
+    return `<a class="dia${d === fecha ? ' sel' : ''}" href="/agenda?fecha=${d}"><b>${diaSemana(d)} ${Number(d.slice(8))}${est !== 'vacio' ? `<span class="punto ${est}" title="${est}"></span>` : ''}</b><span class="n">${txt}</span></a>`;
   }).join('');
 
   const pasada = fecha < hoy;
@@ -260,7 +282,7 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
   const menuFila = r => {
     const crearPend = r._estado === 'Cancelado' ? '' : `<a class="mnu-i" href="${esc(enlaces.url.nuevoPendiente(r.ID_Programacion))}">Crear pendiente</a>`;
     const it = aItem(acciones(r)) + aItem(cartera.botonNovedad(r)) + aItem(notas.botonNota(r)) + crearPend;
-    return it.trim() ? `<details class="mnu"><summary class="btn mini">Acciones ▾</summary><div class="mnu-l">${it}</div></details>` : '';
+    return it.trim() ? `<details class="mnu"><summary class="mas" title="Acciones" aria-label="Acciones">⋯</summary><div class="mnu-l">${it}</div></details>` : '';
   };
   // Estado del servicio: el que más atención pide entre sus empleados
   const ORDEN = ['No puede', 'Por asignar', 'Borrador', 'Enviado', 'Confirmado', 'En curso', 'Salida (falta cierre)', 'Finalizado'];
@@ -273,43 +295,47 @@ d.style.display='table-row';var f=d.previousElementSibling;if(f)f.classList.add(
     const estado = cancelado ? 'Cancelado' : ORDEN.find(e => estados.includes(e)) || estados[0];
     const ini = sv.activos.map(x => x.Hora_Inicio).filter(Boolean).sort()[0];
     const fin = sv.activos.map(x => x.Hora_Fin).filter(Boolean).sort().pop();
-    const horario = ini && fin ? `${ini}–${fin}` : (sv.activos.map(horaDe).find(Boolean) || '');
+    const horario = ini && fin ? `${ini}–${fin}` : (sv.activos.map(horaDe).find(Boolean) || '—');
     const varios = estados.length > 1;
-    const empleados = sv.rows.map(x => `<div class="emp-l${x._estado === 'Cancelado' && !cancelado ? ' canc' : ''}">${x.Empleado ? enlaces.empleado(x.Empleado, { fecha }) : '<i style="color:#92400e">sin asignar</i>'}${horaDe(x) && sv.rows.length > 1 ? ` <small>${esc(horaDe(x))}</small>` : ''}${varios || (x._estado === 'Cancelado' && !cancelado) ? ' ' + chip(x._estado) : ''}</div>`).join('');
+    const empleados = sv.rows.map(x => `<div class="emp-l${x._estado === 'Cancelado' && !cancelado ? ' canc' : ''}">${x.Empleado ? enlaces.empleado(x.Empleado, { fecha }) : '<span style="color:#8a949c">Sin asignar</span>'}${horaDe(x) && sv.rows.length > 1 ? ` <span class="hr">${esc(horaDe(x))}</span>` : ''}${varios || (x._estado === 'Cancelado' && !cancelado) ? ' ' + chip(x._estado) : ''}</div>`).join('');
     const marcas = (sv.rows.some(x => x.Registro_Retroactivo === 'Sí') ? ` <span class="est" style="background:#fecaca" title="${esc(sv.rows.map(x => x.Motivo_Retroactivo).filter(Boolean).join(' / '))}">Retroactivo</span>` : '')
       + (sv.rows.some(x => x.Origen_Registro === 'Manual') ? ' ✍️' : '') + (sv.rows.some(accionPendiente) ? ' ⚠️' : '');
     const ids = sv.rows.map(x => x.ID_Programacion).join(' ');
     const detalle = sv.rows.map(x => `<div class="det-emp"><b>${esc(x.Empleado || 'Sin asignar')}</b> · ${esc(horaDe(x) || 'sin horario')} · ${chip(x._estado)} · <a href="${esc(enlaces.url.servicio(x.ID_Programacion))}">Abrir ficha ${esc(x.ID_Programacion)} →</a></div>`
       + cartera.lineaDeVidaH(x, quejas[x.ID_Programacion], cambios[x.ID_Programacion], porServ[x.ID_Programacion], cobroInfo[x.ID_Programacion], notasSrv[x.ID_Programacion])).join('');
-    return `<tr class="${cancelado ? 'canc' : ''}">
-      <td>${esc(horario)}</td><td>${esc(tipoDe(r))}</td><td>${enlaces.cliente(r.Cliente, { mes: fecha.slice(0, 7) })}</td><td>${empleados}</td>
+    return `<tr class="srv${cancelado ? ' canc' : ''}" data-det="${esc(r.ID_Programacion)}">
+      <td class="hr"${horario === '—' ? ' style="color:#8a949c"' : ''}>${esc(horario)}</td><td>${esc(tipoDe(r))}</td><td>${enlaces.cliente(r.Cliente, { mes: fecha.slice(0, 7) })}</td><td>${empleados}</td>
       <td>${chip(estado)}${marcas}</td>
-      <td><button class="btn" data-id="${esc(r.ID_Programacion)}" onclick="tcDetalle(this.dataset.id)">Detalle</button></td>
       <td>${menuFila(r)}</td></tr>
-      <tr class="filadet" id="det-${esc(r.ID_Programacion)}" data-ids="${esc(ids)}" style="display:none"><td colspan="7">${detalle}</td></tr>`;
-  }).join('') : '<tr><td colspan="7" style="text-align:center;color:#888;padding:24px;">No hay servicios para esta fecha o filtro.</td></tr>';
+      <tr class="filadet" id="det-${esc(r.ID_Programacion)}" data-ids="${esc(ids)}" style="display:none"><td colspan="6">${detalle}</td></tr>`;
+  }).join('') : '<tr><td colspan="6" style="text-align:center;color:#888;padding:24px;">No hay servicios para esta fecha o filtro.</td></tr>';
 
-    const activos = delDia.filter(r => r._estado !== 'Cancelado' && r._estado !== 'Por asignar');
-  const cuenta = (...e) => activos.filter(r => e.includes(r._estado)).length;
-  const nPa = delDia.filter(r => r._estado === 'Por asignar').length;
-  const kpisDia = layout.kpis([['Por asignar', `<a href="/agenda?fecha=${fecha}&estado=${encodeURIComponent('Por asignar')}" style="color:inherit">${nPa}</a>`, nPa ? 'neg' : ''], ['Servicios', activos.length], ['Finalizados', cuenta('Finalizado')], ['En curso', cuenta('En curso', 'Salida (falta cierre)')],
-    ['Por confirmar', cuenta('Enviado')], ['Borrador', cuenta('Borrador')], ['No puede', cuenta('No puede'), cuenta('No puede') ? 'neg' : '']]);
+  // Indicadores por servicio (no por empleado): cada servicio cuenta una vez, con el estado que más atención pide
+  const gruposDia = new Map();
+  delDia.filter(r => r._estado !== 'Cancelado').forEach(r => { const k = claveSrv(r); if (!gruposDia.has(k)) gruposDia.set(k, []); gruposDia.get(k).push(r); });
+  const estSrv = [...gruposDia.values()].map(rows => {
+    const asignados = [...new Set(rows.filter(x => x._estado !== 'Por asignar').map(x => x._estado))];
+    return { pa: rows.some(x => x._estado === 'Por asignar'), est: ORDEN.find(e => e !== 'Por asignar' && asignados.includes(e)) || '' };
+  });
+  const cuenta = (...e) => estSrv.filter(s => e.includes(s.est)).length;
+  const nPa = estSrv.filter(s => s.pa).length;
+  const kpi = (et, n, alerta, estado) => { const cls = n ? alerta : 'z'; const inner = `<span>${et}</span><b>${n}</b>`;
+    return estado ? `<a class="${cls}" href="/agenda?fecha=${fecha}&estado=${encodeURIComponent(estado)}">${inner}</a>` : `<div class="${cls}">${inner}</div>`; };
+  const kpisDia = `<div class="kps">${kpi('Por asignar', nPa, 'a', 'Por asignar')}${kpi('Servicios', estSrv.filter(s => s.est).length, '')}${kpi('Por confirmar', cuenta('Enviado'), '', 'Enviado')}${kpi('Borrador', cuenta('Borrador'), '', 'Borrador')}${kpi('No puede', cuenta('No puede'), 'r', 'No puede')}${kpi('En curso', cuenta('En curso', 'Salida (falta cierre)'), '', 'En curso')}${kpi('Finalizados', cuenta('Finalizado'), '', 'Finalizado')}</div>`;
   const edad = edadCacheSegundos('PROGRAMACION_DIARIA');
   const volver = esc('/agenda?' + new URLSearchParams({ fecha, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString());
 
     return `${layout.head('Agenda ' + fecha, CSS + (ed ? ed.CSS_EDITOR : ''))}
-${layout.cabecera({ titulo: 'Agenda — ' + diaSemana(fecha) + ' ' + fecha, seccion: 'operacion', activa: 'agenda', admin })}
+${layout.cabecera({ tituloHtml: 'Agenda<span class="sub">' + esc(fechaLarga(fecha)) + '</span>', seccion: 'operacion', activa: 'agenda', admin })}
 
-<div class="nav">
-  <a class="btn" href="/agenda?fecha=${sumarDias(fecha, -1)}">←</a>
-  <a class="btn hoy" href="/agenda?fecha=${hoy}">Hoy</a>
-  <a class="btn" href="/agenda?fecha=${sumarDias(fecha, 1)}">→</a>
+<div class="nav" style="background:none;border:0;padding:0">
+  <a class="btn${fecha === hoy ? ' hoy' : ''}" href="/agenda?fecha=${hoy}">Hoy</a>
   <input type="date" class="btn" value="${fecha}" onchange="if(this.value)location='/agenda?fecha='+this.value">
-  <form method="POST" action="/actualizar-cache" style="margin:0 0 0 auto;display:flex;gap:8px;align-items:center;">
-    <span style="font-size:12px;color:#777;">Datos de hace ${edad ?? 0} s</span>
+  <form method="POST" action="/actualizar-cache" style="margin:0 0 0 auto;display:flex;gap:12px;align-items:center;">
+    <span class="vivo"><i></i>Actualizado hace ${edad ?? 0} s</span>
     <input type="hidden" name="volver" value="${volver}"><button class="btn">Actualizar</button></form>
 </div>
-<div class="semana">${tira}</div>
+<div class="semana"><a class="btn" href="/agenda?fecha=${sumarDias(fecha, -7)}" title="Semana anterior">←</a>${tira}<a class="btn" href="/agenda?fecha=${sumarDias(fecha, 7)}" title="Semana siguiente">→</a></div>
 ${kpisDia}
 ${ed ? ed.modalHtml(fecha, maestrosDatos, delDia, query.abrir === 'nuevo') : ''}
 ${franja}
@@ -317,7 +343,8 @@ ${franja}
   ${sel('cliente', 'Todos los clientes', unicos('Cliente'))}${sel('empleado', 'Todos los empleados', unicos('Empleado'))}
   ${sel('estado', 'Todos los estados', ESTADOS)}${sel('tipo', 'Todos los tipos', ['Limpieza', 'Inspeccion'])}
   <button class="btn">Filtrar</button> <a class="btn" href="/agenda?fecha=${fecha}">Limpiar</a>${ed ? '<button type="button" class="btn guardar" id="srvnuevo" style="margin-left:auto">+ Agregar servicio</button>' : ''}</form>
-<table><tr><th>Horario</th><th>Tipo</th><th>Cliente</th><th>Empleado</th><th>Estado</th><th></th><th>Acciones</th></tr>${filasHtml}</table>${cartera.dialogoNovedad()}${notas.dialogoNota(notas.mapaServicios(delDia))}
+<table><tr><th>Horario</th><th>Tipo</th><th>Cliente</th><th>Empleados</th><th>Estado</th><th style="width:48px"></th></tr>${filasHtml}</table>
+<script>document.addEventListener('click',function(e){var tr=e.target.closest&&e.target.closest('tr.srv');if(!tr||e.target.closest('a,button,details,input,select'))return;tcDetalle(tr.dataset.det);});</script>${cartera.dialogoNovedad()}${notas.dialogoNota(notas.mapaServicios(delDia))}
 ${abrirId}
 </body></html>`;
 }

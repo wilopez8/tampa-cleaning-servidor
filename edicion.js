@@ -482,6 +482,10 @@ dialog.srvdlg{width:min(760px,96vw);max-height:92vh;overflow:auto;}
 .srv-emps{background:transparent;} .srv-emps th,.srv-emps td{padding:4px 6px;border-bottom:none;font-size:13px;background:transparent;}
 .srv-emps select,.srv-emps input[type=time]{width:100%;padding:6px;border:1px solid #ccc;border-radius:6px;font-size:14px;}
 .srv-val td{color:#b91c1c;font-size:12px;padding-top:0;}
+#srvpanel{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;padding:12px;margin:0 0 4px;}
+#srvpanel .par{margin:0;} #srvpanel .par:nth-child(3){grid-column:1/-1;}
+.srvdlg #srvmas{margin:4px 0 8px 6px;}
+.srvdlg .tc-acc{position:sticky;bottom:-22px;background:#fff;margin:16px -24px -22px;padding:12px 24px;border-top:1px solid var(--line);}
 .est[class*="Por"]{background:#fde68a;color:#92400e;}
 .editor{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:14px;margin-bottom:14px;}
 .editor h3{margin:0 0 10px;font-size:16px;} .editor td{padding:6px;vertical-align:top;border-bottom:none;}
@@ -523,9 +527,9 @@ function modalHtml(fecha, m, delDia, abrirNuevo) {
   <label>Cliente<select id="srvcli"></select></label>
   <div class="srv-nc">¿No está en la lista? <a href="${ex(nuevoCliente)}">Crear cliente nuevo →</a></div>
   <div class="bloque" id="srvpanel"></div>
-  <h4 class="srv-h">Empleados <small>(opcional: sin empleado u horario el servicio queda Por asignar)</small></h4>
+  <h4 class="srv-h">Empleados <small>· opcional, sin empleado u horario queda Por asignar</small></h4>
   <table class="srv-emps"><thead><tr><th>Empleado</th><th>Inicio</th><th>Fin</th>${retro ? '<th>Entrada real</th><th>Salida real</th><th>Fin.</th>' : ''}<th></th></tr></thead><tbody id="srvemps"></tbody></table>
-  <button type="button" class="btn" id="srvmas">+ Empleado</button>
+  <button type="button" class="btn mini" id="srvmas">+ Empleado</button>
   <div id="srvbloq" class="nota-srv"></div>
   <label>Observaciones del día<textarea id="srvobs" rows="2" maxlength="500"></textarea></label>
   <p class="tc-err" id="srverr"></p>
