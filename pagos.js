@@ -9,6 +9,8 @@ const { cargarTabla, cargarTarifas, armar, enCola, bit, aFila, poner, numero, r2
 // PAGOS: una fila por dinero recibido (servicios u otros ingresos). PAGOS_APLICACION: reparto de un pago entre servicios.
 const PG_H = ['ID_Pago', 'Tipo', 'Pagador', 'Cliente', 'Categoria', 'Concepto', 'Valor', 'Fecha_Recibido', 'Fecha_Banco', 'Metodo', 'Cuenta_Destino',
   'Venmo_ID', 'Venmo_Fecha', 'Referencia', 'Estado', 'Motivo_Anulacion', 'Anulado_Por', 'Fecha_Anulacion', 'Registrado_Por', 'Fecha_Registro', 'Codigo_Banco'];
+// Auditoría de ediciones (se crean solas al final de la hoja). Ultima_Modificacion: qué cambió (antes → después) y el motivo.
+const COLS_EDICION = ['Modificado_Por', 'Fecha_Modificacion', 'Ultima_Modificacion'];
 const PA_H = ['ID_Pago', 'ID_Cobro', 'Valor_Aplicado', 'Registrado_Por', 'Fecha_Registro'];
 
 const TIPO_SERV = 'Servicios', TIPO_OTRO = 'Otro ingreso';
@@ -39,9 +41,10 @@ const grupoChecks = (nombre, etiqueta, ops, sel) => `<fieldset class="chk"><lege
 // ---------- lectura y cálculo (nada de esto se escribe: el estado de pago es calculado) ----------
 async function datos(directo) {
   const [pagos, apl] = await Promise.all([cargarTabla('PAGOS', PG_H, directo), cargarTabla('PAGOS_APLICACION', PA_H, directo)]);
-  if (!pagos.h.includes('Codigo_Banco')) { // hoja creada antes de este campo: se agrega la columna al final
-    await actualizarCeldas('PAGOS', [{ fila: 1, columna: pagos.h.length + 1, valor: 'Codigo_Banco' }]);
-    pagos.h.push('Codigo_Banco');
+  for (const col of ['Codigo_Banco', ...COLS_EDICION]) { // hoja creada antes de estos campos: se agregan las columnas al final
+    if (pagos.h.includes(col)) continue;
+    await actualizarCeldas('PAGOS', [{ fila: 1, columna: pagos.h.length + 1, valor: col }]);
+    pagos.h.push(col);
   }
   const activos = new Map();
   pagos.forEach(p => { if (p.ID_Pago && p.Estado === 'Activo') activos.set(p.ID_Pago, p); });
@@ -114,50 +117,59 @@ function validarAplic(aplic, d, todos, maximo) {
 }
 
 // ---------- acciones ----------
+// Valida los campos de un ingreso (registrar y editar usan las mismas reglas)
+function validarIngreso(b, hoy, tipo) {
+  const E_ = error => ({ error });
+  const valor = r2(numero(b.valor));
+  if (!(valor > 0)) return E_('El valor debe ser mayor que 0.');
+  const pagador = String(b.pagador || '').trim();
+  if (pagador.length < 2) return E_('Escribe quién entrega el dinero (pagador).');
+  const recibido = String(b.fechaRecibido || '').trim();
+  if (!fechaValida(recibido) || recibido > hoy) return E_('La fecha de recibido no es válida (no puede ser futura).');
+  const metodo = String(b.metodo || '').trim();
+  if (!METODOS.includes(metodo)) return E_('Elige el método de pago del ingreso.');
+
+  let cuenta = String(b.cuenta || '').trim();
+  if (!cuenta && metodo === 'Efectivo') cuenta = EFECTIVO_MANO;
+  if (!CUENTAS.includes(cuenta)) return E_(metodo === 'Venmo' ? 'Indica a qué cuenta se trasladó el Venmo.' : 'Elige la cuenta destino.');
+  if (cuenta === EFECTIVO_MANO && (metodo === 'Venmo' || metodo === 'Zelle')) return E_(`Un ingreso por ${metodo} entra a una cuenta, no queda "en mano".`);
+  const banco = String(b.fechaBanco || '').trim();
+  if (banco) {
+    if (!fechaValida(banco) || banco > hoy) return E_('La fecha de banco no es válida (no puede ser futura).');
+    if (banco < recibido) return E_('La fecha de banco no puede ser anterior a la fecha de recibido.');
+    if (cuenta === EFECTIVO_MANO) return E_('Si ya está en el banco, elige la cuenta donde entró (no "Efectivo en mano").');
+  }
+  let venmoId = '', venmoFecha = '';
+  if (metodo === 'Venmo') {
+    venmoId = String(b.venmoId || '').trim();
+    if (venmoId.length < 4) return E_('El código de transacción de Venmo es obligatorio.');
+    venmoFecha = String(b.venmoFecha || '').trim();
+    if (!fechaValida(venmoFecha) || venmoFecha > hoy) return E_('La fecha del Venmo no es válida.');
+  }
+  const referencia = (metodo === 'Cheque' || metodo === 'Zelle') ? String(b.referencia || '').trim() : '';
+  const codigoBanco = String(b.codigoBanco || '').trim().slice(0, 60);
+  if (codigoBanco && cuenta === EFECTIVO_MANO) return E_('El efectivo en mano no tiene código de banco: se registra cuando se deposite.');
+  const concepto = String(b.concepto || '').trim();
+  let categoria = '', cliente = '';
+  if (tipo === TIPO_OTRO) {
+    if (concepto.length < 3) return E_('El concepto es obligatorio para otros ingresos (mínimo 3 caracteres).');
+    categoria = String(b.categoria || '').trim();
+    if (!CATEGORIAS.includes(categoria)) return E_('Elige la categoría del ingreso.');
+    cliente = String(b.cliente || '').trim();
+    if (Array.isArray(b.aplicaciones) && b.aplicaciones.some(a => numero(a.valor) > 0)) return E_('Un ingreso que no es de servicios no se aplica a servicios.');
+  }
+
+  return { valor, pagador, recibido, metodo, cuenta, banco, venmoId, venmoFecha, referencia, codigoBanco, concepto, categoria, cliente };
+}
+
 function registrarPago(b, admin) {
   return enCola(async () => {
     const hoy = hoyFlorida();
     const tipo = [TIPO_SERV, TIPO_OTRO].includes(b.tipo) ? b.tipo : null;
     if (!tipo) return err('Tipo de ingreso no válido.');
-    const valor = r2(numero(b.valor));
-    if (!(valor > 0)) return err('El valor debe ser mayor que 0.');
-    const pagador = String(b.pagador || '').trim();
-    if (pagador.length < 2) return err('Escribe quién entrega el dinero (pagador).');
-    const recibido = String(b.fechaRecibido || '').trim();
-    if (!fechaValida(recibido) || recibido > hoy) return err('La fecha de recibido no es válida (no puede ser futura).');
-    const metodo = String(b.metodo || '').trim();
-    if (!METODOS.includes(metodo)) return err('Elige el método de pago del ingreso.');
-
-    let cuenta = String(b.cuenta || '').trim();
-    if (!cuenta && metodo === 'Efectivo') cuenta = EFECTIVO_MANO;
-    if (!CUENTAS.includes(cuenta)) return err(metodo === 'Venmo' ? 'Indica a qué cuenta se trasladó el Venmo.' : 'Elige la cuenta destino.');
-    if (cuenta === EFECTIVO_MANO && (metodo === 'Venmo' || metodo === 'Zelle')) return err(`Un ingreso por ${metodo} entra a una cuenta, no queda "en mano".`);
-    const banco = String(b.fechaBanco || '').trim();
-    if (banco) {
-      if (!fechaValida(banco) || banco > hoy) return err('La fecha de banco no es válida (no puede ser futura).');
-      if (banco < recibido) return err('La fecha de banco no puede ser anterior a la fecha de recibido.');
-      if (cuenta === EFECTIVO_MANO) return err('Si ya está en el banco, elige la cuenta donde entró (no "Efectivo en mano").');
-    }
-    let venmoId = '', venmoFecha = '';
-    if (metodo === 'Venmo') {
-      venmoId = String(b.venmoId || '').trim();
-      if (venmoId.length < 4) return err('El código de transacción de Venmo es obligatorio.');
-      venmoFecha = String(b.venmoFecha || '').trim();
-      if (!fechaValida(venmoFecha) || venmoFecha > hoy) return err('La fecha del Venmo no es válida.');
-    }
-    const referencia = (metodo === 'Cheque' || metodo === 'Zelle') ? String(b.referencia || '').trim() : '';
-    const codigoBanco = String(b.codigoBanco || '').trim().slice(0, 60);
-    if (codigoBanco && cuenta === EFECTIVO_MANO) return err('El efectivo en mano no tiene código de banco: se registra cuando se deposite.');
-    const concepto = String(b.concepto || '').trim();
-    let categoria = '', cliente = '';
-    if (tipo === TIPO_OTRO) {
-      if (concepto.length < 3) return err('El concepto es obligatorio para otros ingresos (mínimo 3 caracteres).');
-      categoria = String(b.categoria || '').trim();
-      if (!CATEGORIAS.includes(categoria)) return err('Elige la categoría del ingreso.');
-      cliente = String(b.cliente || '').trim();
-      if (Array.isArray(b.aplicaciones) && b.aplicaciones.some(a => numero(a.valor) > 0)) return err('Un ingreso que no es de servicios no se aplica a servicios.');
-    }
-
+    const v0 = validarIngreso(b, hoy, tipo);
+    if (v0.error) return err(v0.error);
+    const { valor, pagador, recibido, metodo, cuenta, banco, venmoId, venmoFecha, referencia, codigoBanco, concepto, categoria, cliente } = v0;
     const [d, ctx] = await Promise.all([datos(true), contextoCobros(true)]);
     if (venmoId) {
       const rep = d.pagos.find(p => p.Estado === 'Activo' && p.Venmo_ID && normId(p.Venmo_ID) === normId(venmoId));
@@ -182,6 +194,38 @@ function registrarPago(b, admin) {
     if (lista.length) await agregarFilas('PAGOS_APLICACION', lista.map(x => aFila(d.apl.h, { ID_Pago: id, ID_Cobro: x.idCobro, Valor_Aplicado: x.valor, Registrado_Por: admin, Fecha_Registro: ahora() })));
     await bit(id, 'Pago', `${tipo} ${usd(valor)} · ${metodo} · ${cuenta} · ${pagador}${tipo === TIPO_SERV ? ` · aplicado ${usd(suma)} en ${lista.length} servicio(s)` : ` · ${categoria}`}`, concepto, admin);
     return { ok: true, id };
+  });
+}
+
+// Editar un ingreso activo. No puede quedar por debajo de lo ya aplicado a cobros, y si ya está aplicado el pagador no cambia.
+function editarPago(b, admin) {
+  return enCola(async () => {
+    const motivo = String(b.motivo || '').trim();
+    if (!motivoOk(motivo)) return err('El motivo del cambio es obligatorio (mínimo 3 caracteres).');
+    const d = await datos(true);
+    const p = d.pagos.find(x => x.ID_Pago === String(b.id || '').trim());
+    if (!p) return err('Ingreso no encontrado.');
+    if (p.Estado !== 'Activo') return err('Un ingreso anulado no se puede editar.');
+    const v = validarIngreso(b, hoyFlorida(), p.Tipo);
+    if (v.error) return err(v.error);
+    const aplicado = d.porPago[p.ID_Pago] || 0;
+    if (v.valor < aplicado - EPS) return err(`Este ingreso ya tiene ${usd(aplicado)} aplicados a servicios: el valor no puede quedar por debajo.`);
+    if (aplicado > EPS && kp(v.pagador) !== kp(p.Pagador)) return err('Este ingreso ya está aplicado a servicios: el pagador no se puede cambiar.');
+    if (v.venmoId) {
+      const rep = d.pagos.find(x => x.ID_Pago !== p.ID_Pago && x.Estado === 'Activo' && x.Venmo_ID && normId(x.Venmo_ID) === normId(v.venmoId));
+      if (rep) return err(`Ese código de Venmo ya está registrado en ${rep.ID_Pago}.`);
+    }
+    const nuevo = { Pagador: v.pagador, Cliente: v.cliente, Categoria: v.categoria, Concepto: v.concepto, Valor: v.valor, Fecha_Recibido: v.recibido, Fecha_Banco: v.banco,
+      Metodo: v.metodo, Cuenta_Destino: v.cuenta, Venmo_ID: v.venmoId, Venmo_Fecha: v.venmoFecha, Referencia: v.referencia, Codigo_Banco: v.codigoBanco };
+    const antes = k => k === 'Valor' ? r2(numero(p[k]) || 0) : (/^Fecha_|Venmo_Fecha/.test(k) ? normalizarFecha(p[k]) : String(p[k] ?? '').trim());
+    const cambios = Object.keys(nuevo).filter(k => String(antes(k)) !== String(nuevo[k]));
+    if (!cambios.length) return err('No cambiaste ningún dato.');
+    const resumen = cambios.map(k => `${k}: ${antes(k) === '' ? '(vacío)' : antes(k)} → ${nuevo[k] === '' ? '(vacío)' : nuevo[k]}`).join('; ');
+    const mapa = {};
+    cambios.forEach(k => { mapa[k] = ['Venmo_ID', 'Referencia', 'Codigo_Banco'].includes(k) ? texto(nuevo[k]) : nuevo[k]; });
+    await poner('PAGOS', d.pagos, p, { ...mapa, Modificado_Por: admin, Fecha_Modificacion: ahora(), Ultima_Modificacion: (resumen + ' · Motivo: ' + motivo).slice(0, 1000) });
+    await bit(p.ID_Pago, 'Editar ingreso', resumen, motivo, admin);
+    return { ok: true };
   });
 }
 
@@ -254,7 +298,7 @@ const CSS_PAGOS = `.est.par{background:#fde68a;}
 const opt = (arr, sel) => arr.map(o => `<option${o === sel ? ' selected' : ''}>${esc(o)}</option>`).join('');
 
 const SCRIPT_PAGOS = String.raw`
-var pgModo='nuevo',pgIdPago='',pgTipo='Servicios',pgLibre=0,pgRows=[],pgAcc='',pgAccId='';
+var pgAplicado=0,pgModo='nuevo',pgIdPago='',pgTipo='Servicios',pgLibre=0,pgRows=[],pgAcc='',pgAccId='';
 function pgE(i){return document.getElementById(i);}
 function pgN(v){var n=parseFloat(String(v).replace(',','.'));return isNaN(n)?0:Math.round(n*100)/100;}
 function pgUsd(n){return '$'+(Math.round(n*100)/100).toFixed(2);}
@@ -262,7 +306,7 @@ function pgEsc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 function pgPost(url,data,errId){fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){return r.json();}).then(function(j){if(j.ok){location.reload();}else{pgE(errId).textContent=j.general||'Error';}}).catch(function(){pgE(errId).textContent='Error de conexión';});}
 function pgValorActual(){return pgModo==='aplicar'?pgLibre:pgN(pgE('pgValor').value);}
 function pgReset(){
- ['pgValor','pgBanco','pgCodBanco','pgVenmoId','pgVenmoF','pgRef','pgConc','pgCli'].forEach(function(i){pgE(i).value='';});
+ ['pgValor','pgBanco','pgCodBanco','pgVenmoId','pgVenmoF','pgRef','pgConc','pgCli','pgMotivo'].forEach(function(i){pgE(i).value='';});
  pgE('pgRecibido').value=PGD.hoy;pgE('pgMetodo').selectedIndex=0;pgE('pgCuenta').value='';pgE('pgCat').selectedIndex=0;
  pgE('pgTodos').checked=false;pgE('pgErr').textContent='';pgE('pgPagador').readOnly=false;pgE('pgSub').textContent='';}
 function pgMetodoCambio(){var m=pgE('pgMetodo').value,c=pgE('pgCuenta');
@@ -271,15 +315,22 @@ function pgMetodoCambio(){var m=pgE('pgMetodo').value,c=pgE('pgCuenta');
  pgMostrar();}
 function pgMostrar(){
  var ap=pgModo==='aplicar',otro=pgTipo==='Otro ingreso',m=pgE('pgMetodo').value;
- pgE('pgTit').textContent=ap?'Aplicar saldo a favor':(otro?'Registrar otro ingreso':'Registrar ingreso de servicios');
+ var ed=pgModo==='editar';
+ pgE('pgTit').textContent=ed?'Editar ingreso '+pgIdPago:(ap?'Aplicar saldo a favor':(otro?'Registrar otro ingreso':'Registrar ingreso de servicios'));
+ pgE('pgMotW').style.display=ed?'block':'none';
  pgE('pgCampos').style.display=ap?'none':'block';
  pgE('pgOtro').style.display=otro?'block':'none';
- pgE('pgServ').style.display=otro?'none':'block';
+ pgE('pgServ').style.display=(otro||ed)?'none':'block';
  pgE('pgVenmo').style.display=m==='Venmo'?'grid':'none';
  pgE('pgRefW').style.display=(m==='Cheque'||m==='Zelle')?'block':'none';
  pgE('pgRefL').textContent=m==='Cheque'?'N.º de cheque':'Confirmación Zelle (opcional)';
  pgE('pgConcL').textContent=otro?'Concepto (obligatorio)':'Nota (opcional)';
- pgE('pgPagador').readOnly=ap;}
+ pgE('pgPagador').readOnly=ap||(ed&&pgAplicado>0.004);}
+function pgEditar(b){var r=JSON.parse(b.dataset.r);pgModo='editar';pgIdPago=r.id;pgTipo=r.tipo;pgReset();pgAplicado=r.aplicado||0;
+ pgE('pgPagador').value=r.pagador||'';pgE('pgValor').value=r.valor;pgE('pgRecibido').value=r.recibido||'';pgE('pgBanco').value=r.banco||'';pgE('pgCodBanco').value=r.codigo||'';
+ pgE('pgMetodo').value=r.metodo;pgE('pgCuenta').value=r.cuenta||'';pgE('pgVenmoId').value=r.venmoId||'';pgE('pgVenmoF').value=r.venmoFecha||'';pgE('pgRef').value=r.referencia||'';
+ pgE('pgConc').value=r.concepto||'';pgE('pgCli').value=r.cliente||'';if(r.categoria)pgE('pgCat').value=r.categoria;pgMostrar();
+ pgE('pgSub').textContent=pgAplicado>0.004?'Ya tiene '+pgUsd(pgAplicado)+' aplicados a servicios: el valor no puede quedar por debajo y el pagador no cambia.':'';pgE('pgDlg').showModal();}
 function pgAbrir(tipo,pagador){pgModo='nuevo';pgIdPago='';pgTipo=tipo;pgReset();pgE('pgPagador').value=pagador||'';pgMetodoCambio();pgListar();pgE('pgDlg').showModal();}
 // Abre el ingreso para UN cobro: su pagador, valor = saldo del cobro y solo ese servicio marcado (botón "Registrar ingreso").
 function pgAbrirCobro(id){var c=null;for(var i=0;i<PGD.pend.length;i++){if(PGD.pend[i].id===id)c=PGD.pend[i];}
@@ -315,6 +366,9 @@ function pgGuardar(){
  for(var j=0;j<pgRows.length;j++){var a=pgN(pgE('pgA'+j).value);if(a>0)ap.push({idCobro:pgRows[j].id,valor:a});}
  var s=pgTot(),v=pgValorActual();
  if(pgTipo==='Servicios'&&s>v+0.004){e.textContent='Lo aplicado supera el valor del ingreso.';return;}
+ if(pgModo==='editar'){var mo=pgE('pgMotivo').value.trim();if(mo.length<3){e.textContent='Escribe el motivo del cambio.';return;}
+  pgPost('/cartera/pagos/editar',{id:pgIdPago,motivo:mo,pagador:pgE('pgPagador').value,valor:pgE('pgValor').value,fechaRecibido:pgE('pgRecibido').value,fechaBanco:pgE('pgBanco').value,codigoBanco:pgE('pgCodBanco').value,
+  metodo:pgE('pgMetodo').value,cuenta:pgE('pgCuenta').value,venmoId:pgE('pgVenmoId').value,venmoFecha:pgE('pgVenmoF').value,referencia:pgE('pgRef').value,concepto:pgE('pgConc').value,categoria:pgE('pgCat').value,cliente:pgE('pgCli').value},'pgErr');return;}
  if(pgModo==='aplicar'){if(!ap.length){e.textContent='Elige al menos un servicio.';return;}pgPost('/cartera/pagos/aplicar',{idPago:pgIdPago,aplicaciones:ap},'pgErr');return;}
  pgPost('/cartera/pagos/registrar',{tipo:pgTipo,pagador:pgE('pgPagador').value,valor:pgE('pgValor').value,fechaRecibido:pgE('pgRecibido').value,fechaBanco:pgE('pgBanco').value,codigoBanco:pgE('pgCodBanco').value,
   metodo:pgE('pgMetodo').value,cuenta:pgE('pgCuenta').value,venmoId:pgE('pgVenmoId').value,venmoFecha:pgE('pgVenmoF').value,referencia:pgE('pgRef').value,
@@ -358,6 +412,7 @@ function dialogoPago(todos, d, tar) {
     <div class="scroll" style="max-height:230px;"><table><tr><th></th><th>Fecha</th><th>Servicio</th><th class="num">Total</th><th class="num">Saldo</th><th>Aplicar</th></tr><tbody id="pgLista"></tbody></table></div>
     <p id="pgTot" style="font-size:13px;margin:6px 0;"></p><button class="btn mini" onclick="pgRepartir()">Repartir automático</button>
     <p class="pgNota">Lo que no se aplique queda como saldo a favor del pagador y se puede aplicar después a servicios nuevos.</p></div>
+  <label id="pgMotW" style="display:none">Motivo del cambio (obligatorio)<input type="text" id="pgMotivo" maxlength="200"></label>
   <p id="pgErr" style="color:#b91c1c;font-size:13px;"></p>
   <button class="btn hoy" onclick="pgGuardar()">Guardar</button> <button class="btn" onclick="pgE('pgDlg').close()">Cancelar</button></dialog>
 <dialog id="acDlg"><h3 id="acT" style="margin-top:0;"></h3>
@@ -396,12 +451,16 @@ function tablaPagos(lista, d, cobMap) {
     let acc = '';
     if (act) {
       const aplicar = libre > EPS, dep = !banco;
-      acc = layout.menuFila((aplicar ? `<button class="mnu-i" onclick="pgAplicarSaldo('${esc(p.ID_Pago)}')">Aplicar saldo</button>` : '') + (dep ? b('deposito', 'Marcar depositado', 'mnu-i') : ''), b('anular', 'Anular ingreso', 'mnu-i pel'));
-    } else acc = `<small>Anulado por ${esc(p.Anulado_Por)}: ${esc(p.Motivo_Anulacion)}</small>`;
+      const datosEd = { id: p.ID_Pago, tipo: p.Tipo, pagador: p.Pagador, cliente: p.Cliente, categoria: p.Categoria, concepto: p.Concepto, valor: v, recibido: normalizarFecha(p.Fecha_Recibido), banco: normalizarFecha(p.Fecha_Banco),
+        metodo: p.Metodo, cuenta: p.Cuenta_Destino, venmoId: p.Venmo_ID, venmoFecha: normalizarFecha(p.Venmo_Fecha), referencia: p.Referencia, codigo: p.Codigo_Banco, aplicado };
+      acc = layout.menuFila(`<button class="mnu-i" data-r="${esc(JSON.stringify(datosEd))}" onclick="pgEditar(this)">Editar</button>` + (aplicar ? `<button class="mnu-i" onclick="pgAplicarSaldo('${esc(p.ID_Pago)}')">Aplicar saldo</button>` : '') + (dep ? b('deposito', 'Marcar depositado', 'mnu-i') : ''), b('anular', 'Anular ingreso', 'mnu-i pel'));
+    }
+    const anuTxt = act ? '' : `<br><small>Anulado por ${esc(p.Anulado_Por)}: ${esc(p.Motivo_Anulacion)}</small>`;
+    const modTxt = p.Modificado_Por ? `<br><small title="${esc(p.Ultima_Modificacion)}">Editado por ${esc(p.Modificado_Por)}</small>` : '';
     return `<tr${act ? '' : ' class="anu"'}><td>${esc(normalizarFecha(p.Fecha_Recibido))}<br><small>${esc(p.ID_Pago)}</small></td><td>${quien}</td><td>${metodo}</td>
-      <td class="num"><b>${usd(v)}</b></td><td>${bancoTxt}</td><td>${aplTxt}</td><td><span class="est ${act ? 'ok' : 'cn'}">${esc(p.Estado)}</span><br>${acc}</td></tr>`;
-  }).join('') || '<tr><td colspan="7" style="text-align:center;color:#888;padding:20px;">No hay ingresos para este filtro.</td></tr>';
-  return `<div class="scroll g"><table><tr><th>Recibido</th><th>Pagador / concepto</th><th>Método y cuenta</th><th class="num">Valor</th><th>Banco</th><th>Aplicado a</th><th>Estado</th></tr>${filas}</table></div>`;
+      <td class="num"><b>${usd(v)}</b></td><td>${bancoTxt}</td><td>${aplTxt}</td><td><span class="est ${act ? 'ok' : 'cn'}">${esc(p.Estado)}</span>${anuTxt}${modTxt}</td><td class="acc-c">${acc}</td></tr>`;
+  }).join('') || '<tr><td colspan="8" style="text-align:center;color:#888;padding:20px;">No hay ingresos para este filtro.</td></tr>';
+  return `<div class="scroll g"><table><tr><th>Recibido</th><th>Pagador / concepto</th><th>Método y cuenta</th><th class="num">Valor</th><th>Banco</th><th>Aplicado a</th><th>Estado</th><th style="width:48px"></th></tr>${filas}</table></div>`;
 }
 
 // Bloque para la página del cliente: saldo a favor, historial de pagos y diálogos
@@ -470,7 +529,8 @@ function rutas(app, auth) {
   api('/cartera/pagos/aplicar', (b, a) => aplicarSaldo(b, a));
   api('/cartera/pagos/anular', (b, a) => anularPago(b, a));
   api('/cartera/pagos/deposito', (b, a) => marcarDeposito(b, a));
+  api('/cartera/pagos/editar', (b, a) => editarPago(b, a));
 }
 
 module.exports = { CUENTAS, METODOS, EFECTIVO_MANO, rutas, aplicadoServicio, datos, estadoCobro, badgePago, aplicadoDe, aplicadoMapa, seccionCliente, botonesPago, pagadorDeCliente, CSS_PAGOS, paginaPagos,
-  registrarPago, aplicarSaldo, anularPago, marcarDeposito, fechaEfectivaIngreso, seleccion, qsDe, grupoChecks };
+  registrarPago, editarPago, aplicarSaldo, anularPago, marcarDeposito, fechaEfectivaIngreso, seleccion, qsDe, grupoChecks };

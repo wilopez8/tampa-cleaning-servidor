@@ -45,9 +45,10 @@ async function empleadosTodos(directo) {
 }
 async function datos(directo) {
   const egresos = await cargarTabla('EGRESOS', EG_H, directo);
-  if (!egresos.h.includes('Fecha_Banco')) { // hoja creada antes de este campo: se agrega la columna al final
-    await actualizarCeldas('EGRESOS', [{ fila: 1, columna: egresos.h.length + 1, valor: 'Fecha_Banco' }]);
-    egresos.h.push('Fecha_Banco');
+  for (const col of ['Fecha_Banco', 'Modificado_Por', 'Fecha_Modificacion', 'Ultima_Modificacion']) { // hoja creada antes de estos campos: se agregan al final
+    if (egresos.h.includes(col)) continue;
+    await actualizarCeldas('EGRESOS', [{ fila: 1, columna: egresos.h.length + 1, valor: col }]);
+    egresos.h.push(col);
   }
   const porLiq = {};
   egresos.forEach(e => { if (e.ID_Egreso && e.Estado === 'Activo' && e.ID_Liquidacion) porLiq[e.ID_Liquidacion] = e; });
@@ -155,6 +156,50 @@ function marcarDebito({ id, fechaBanco, codigoBanco }, admin) {
   });
 }
 
+// Editar un egreso activo. El pago de una liquidación conserva su valor y su empleado (deben coincidir con la liquidación cerrada).
+function editarEgreso(b, admin) {
+  return enCola(async () => {
+    const motivo = String(b.motivo || '').trim();
+    if (!motivoOk(motivo)) return err('El motivo del cambio es obligatorio (mínimo 3 caracteres).');
+    const d = await datos(true);
+    const e = d.egresos.find(x => x.ID_Egreso === String(b.id || '').trim());
+    if (!e) return err('Egreso no encontrado.');
+    if (e.Estado !== 'Activo') return err('Un egreso anulado no se puede editar.');
+    const v = validarPago(b, hoyFlorida());
+    if (v.error) return err(v.error);
+    let base;
+    if (e.Tipo === TIPO_NOM && e.ID_Liquidacion) base = {};
+    else {
+      const valor = r2(numero(b.valor));
+      if (!(valor > 0)) return err('El valor debe ser mayor que 0.');
+      const concepto = String(b.concepto || '').trim();
+      if (concepto.length < 3) return err('El concepto es obligatorio (mínimo 3 caracteres).');
+      const emps = await empleadosTodos(true);
+      if (e.Tipo === TIPO_NOM) {
+        const emp = emps.find(x => kp(x.n) === kp(b.empleado));
+        if (!emp) return err('Elige el empleado.');
+        base = { Beneficiario: emp.n, Concepto: ('Pago eventual: ' + concepto.replace(/^Pago eventual:\s*/i, '')).slice(0, 200), Valor: valor };
+      } else {
+        const categoria = String(b.categoria || '').trim();
+        if (!CATEGORIAS.includes(categoria)) return err('Elige la categoría del gasto.');
+        const benef = String(b.beneficiario || '').trim().slice(0, 100);
+        if (benef && emps.some(x => kp(x.n) === kp(benef))) return err(`${benef} es un empleado: lo que se le entrega es nómina. Anula este gasto y regístralo como pago eventual.`);
+        base = { Beneficiario: benef, Categoria: categoria, Concepto: concepto.slice(0, 200), Factura: String(b.factura || '').trim().slice(0, 60), Valor: valor };
+      }
+    }
+    const nuevo = { ...base, Fecha_Pago: v.fecha, Fecha_Banco: v.banco, Metodo: v.metodo, Cuenta_Origen: v.cuenta, Codigo_Banco: v.codigo, Referencia: v.referencia };
+    const antes = k => k === 'Valor' ? r2(numero(e[k]) || 0) : (/^Fecha_/.test(k) ? normalizarFecha(e[k]) : String(e[k] ?? '').trim());
+    const cambios = Object.keys(nuevo).filter(k => String(antes(k)) !== String(nuevo[k]));
+    if (!cambios.length) return err('No cambiaste ningún dato.');
+    const resumen = cambios.map(k => `${k}: ${antes(k) === '' ? '(vacío)' : antes(k)} → ${nuevo[k] === '' ? '(vacío)' : nuevo[k]}`).join('; ');
+    const mapa = {};
+    cambios.forEach(k => { mapa[k] = ['Factura', 'Referencia', 'Codigo_Banco'].includes(k) ? texto(nuevo[k]) : nuevo[k]; });
+    await poner('EGRESOS', d.egresos, e, { ...mapa, Modificado_Por: admin, Fecha_Modificacion: ahora(), Ultima_Modificacion: (resumen + ' · Motivo: ' + motivo).slice(0, 1000) });
+    await bit(e.ID_Egreso, 'Editar egreso', resumen, motivo, admin);
+    return { ok: true };
+  });
+}
+
 function anularEgreso({ id, motivo }, admin) {
   return enCola(async () => {
     if (!motivoOk(motivo)) return err('El motivo es obligatorio (mínimo 3 caracteres).');
@@ -175,14 +220,14 @@ const CSS_EGRESOS = `#egDlg{max-width:640px;width:94%;} #egDlg .egGrid{display:g
 const opt = arr => arr.map(o => `<option>${esc(o)}</option>`).join('');
 
 const SCRIPT_EGRESOS = String.raw`
-var egTipo='Gasto',egLiq='',egAnId='',egDbId='';
+var egEdId='',egTipo='Gasto',egLiq='',egAnId='',egDbId='';
 function egE(i){return document.getElementById(i);}
 function egPost(url,data,errId){fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){return r.json();}).then(function(j){if(j.ok){if(j.convertido){TC.alerta('Se registró como pago eventual de nómina a '+j.convertido+' (lo que se entrega a un empleado es nómina).',{titulo:'Registrado como nómina'}).then(function(){location.reload();});}else{location.reload();}}else{egE(errId).textContent=j.general||'Error';}}).catch(function(){egE(errId).textContent='Error de conexión';});}
 function egMetodoCambio(){var m=egE('egMetodo').value,c=egE('egCuenta');
  if(m==='Efectivo'&&c.value==='')c.value='Efectivo en mano';
  if((m==='Venmo'||m==='Zelle')&&c.value==='Efectivo en mano')c.value='';
  egE('egRefL').textContent=m==='Cheque'?'N.º de cheque (opcional)':(m==='Zelle'?'Confirmación Zelle (opcional)':(m==='Venmo'?'Código Venmo (opcional)':'Referencia (opcional)'));}
-function egReset(){['egConc','egBenef','egFact','egValor','egCod','egRef','egBanco'].forEach(function(i){egE(i).value='';});
+function egReset(){egEdId='';egE('egMotW').style.display='none';['egConc','egBenef','egFact','egValor','egCod','egRef','egBanco','egMotivoEd'].forEach(function(i){egE(i).value='';});
  egE('egFecha').value=EGD.hoy;egE('egMetodo').selectedIndex=0;egE('egCuenta').value='';egE('egCat').selectedIndex=0;egE('egEmp').value='';egE('egErr').textContent='';egMetodoCambio();}
 function egMostrar(){var nom=egTipo==='Nómina',ev=egTipo==='Eventual',ga=egTipo==='Gasto';
  egE('egNom').style.display=nom?'block':'none';egE('egEv').style.display=ev?'block':'none';egE('egGasto').style.display=nom?'none':'block';
@@ -191,7 +236,16 @@ function egMostrar(){var nom=egTipo==='Nómina',ev=egTipo==='Eventual',ga=egTipo
 function egGasto(){egTipo='Gasto';egLiq='';egReset();egMostrar();egE('egDlg').showModal();}
 function egEventual(){egTipo='Eventual';egLiq='';egReset();egMostrar();egE('egDlg').showModal();}
 function egPagarLiq(b){egTipo='Nómina';egLiq=b.dataset.id;egReset();egMostrar();egE('egNomInfo').textContent=b.dataset.t;egE('egDlg').showModal();}
+function egEditar(b){var r=JSON.parse(b.dataset.r);egLiq='';egTipo=r.tipo==='Nómina'?(r.liq?'Nómina':'Eventual'):'Gasto';egReset();egMostrar();egEdId=r.id;
+ egE('egTit').textContent='Editar egreso '+r.id;egE('egMotW').style.display='block';
+ if(egTipo==='Nómina')egE('egNomInfo').textContent=r.benef+' · '+r.concepto+' · $'+Number(r.valor).toFixed(2)+' (el valor y el empleado vienen de la liquidación)';
+ if(egTipo==='Eventual')egE('egEmp').value=r.benef;if(egTipo==='Gasto'){egE('egCat').value=r.categoria;egE('egBenef').value=r.benef||'';egE('egFact').value=r.factura||'';}
+ egE('egConc').value=String(r.concepto||'').replace(/^Pago eventual:\s*/i,'');egE('egValor').value=r.valor;egE('egFecha').value=r.fecha||'';egE('egBanco').value=r.banco||'';
+ egE('egMetodo').value=r.metodo;egE('egCuenta').value=r.cuenta||'';egE('egCod').value=r.codigo||'';egE('egRef').value=r.referencia||'';egMetodoCambio();egE('egDlg').showModal();}
 function egGuardar(){
+ if(egEdId){var mo=egE('egMotivoEd').value.trim();if(mo.length<3){egE('egErr').textContent='Escribe el motivo del cambio.';return;}
+  egPost('/cartera/egresos/editar',{id:egEdId,motivo:mo,empleado:egE('egEmp').value,categoria:egE('egCat').value,concepto:egE('egConc').value,beneficiario:egE('egBenef').value,factura:egE('egFact').value,valor:egE('egValor').value,
+  fechaPago:egE('egFecha').value,fechaBanco:egE('egBanco').value,metodo:egE('egMetodo').value,cuenta:egE('egCuenta').value,codigoBanco:egE('egCod').value,referencia:egE('egRef').value},'egErr');return;}
  egPost('/cartera/egresos/registrar',{tipo:egTipo==='Eventual'?'Nómina':egTipo,idLiquidacion:egLiq,empleado:egE('egEmp').value,categoria:egE('egCat').value,concepto:egE('egConc').value,beneficiario:egE('egBenef').value,
   factura:egE('egFact').value,valor:egE('egValor').value,fechaPago:egE('egFecha').value,fechaBanco:egE('egBanco').value,metodo:egE('egMetodo').value,cuenta:egE('egCuenta').value,
   codigoBanco:egE('egCod').value,referencia:egE('egRef').value},'egErr');}
@@ -218,6 +272,7 @@ function dialogos(empleados) {
     <label>Código de transacción en el banco (opcional)<input type="text" id="egCod" maxlength="60"></label></div>
   <p class="egNota">Efectivo en mano no pasa por el banco: su fecha es la de pago.</p>
   <label><span id="egRefL">Referencia (opcional)</span><input type="text" id="egRef" maxlength="60"></label>
+  <label id="egMotW" style="display:none">Motivo del cambio (obligatorio)<input type="text" id="egMotivoEd" maxlength="200"></label>
   <p id="egErr" style="color:#b91c1c;font-size:13px;"></p>
   <button class="btn hoy" onclick="egGuardar()">Guardar</button> <button class="btn" onclick="egE('egDlg').close()">Cancelar</button></dialog>
 <dialog id="egAnDlg"><h3 id="egAnT" style="margin-top:0;"></h3><label>Motivo (obligatorio)<input type="text" id="egMotivo" maxlength="200"></label>
@@ -289,14 +344,15 @@ async function paginaEgresos(query, admin) {
       : (e.Cuenta_Origen === EFECTIVO_MANO ? '<small>Efectivo (sin banco)</small>' : (act2 ? '<span class="est egp">Por debitar</span>' : '<small>—</small>'));
     const acc = act2
  
-? layout.menuFila(porDebitar(e) ? `<button class="mnu-i" data-id="${esc(e.ID_Egreso)}" data-t="${esc(tDeb)}" onclick="egDebitar(this)">Marcar debitado</button>` : '',
+? layout.menuFila(`<button class="mnu-i" data-r="${esc(JSON.stringify({ id: e.ID_Egreso, tipo: e.Tipo, liq: e.ID_Liquidacion, benef: e.Beneficiario, categoria: e.Categoria, concepto: e.Concepto, factura: e.Factura, valor: numero(e.Valor) || 0, fecha: normalizarFecha(e.Fecha_Pago), banco: fb, metodo: e.Metodo, cuenta: e.Cuenta_Origen, codigo: e.Codigo_Banco, referencia: e.Referencia }))}" onclick="egEditar(this)">Editar</button>` + (porDebitar(e) ? `<button class="mnu-i" data-id="${esc(e.ID_Egreso)}" data-t="${esc(tDeb)}" onclick="egDebitar(this)">Marcar debitado</button>` : ''),
           `<button class="mnu-i pel" data-id="${esc(e.ID_Egreso)}" data-t="${esc(t)}" onclick="egAnular(this)">Anular egreso</button>`)
-        : `<small>Anulado por ${esc(e.Anulado_Por)}: ${esc(e.Motivo_Anulacion)}</small>`;
+        : '';
+    const notaEst = (act2 ? '' : `<br><small>Anulado por ${esc(e.Anulado_Por)}: ${esc(e.Motivo_Anulacion)}</small>`) + (e.Modificado_Por ? `<br><small title="${esc(e.Ultima_Modificacion)}">Editado por ${esc(e.Modificado_Por)}</small>` : '');
     return `<tr${act2 ? '' : ' class="anu"'}><td>${esc(normalizarFecha(e.Fecha_Pago))}<br><small>${esc(e.ID_Egreso)}</small></td><td>${quien}</td>
       <td><span class="mp ${esc(String(e.Metodo).toLowerCase())}" style="margin-left:0;">${esc(e.Metodo)}</span><br><small>${esc(e.Cuenta_Origen)}${e.Referencia ? '<br>Ref. ' + esc(e.Referencia) : ''}</small></td>
       <td class="num"><b>${usd(numero(e.Valor) || 0)}</b></td><td>${banco}</td>
-      <td><span class="est ${act2 ? 'ok' : 'cn'}">${esc(e.Estado)}</span><br>${acc}</td></tr>`;
-  }).join('') || '<tr><td colspan="6" style="text-align:center;color:#888;padding:20px;">No hay egresos para este filtro.</td></tr>';
+      <td><span class="est ${act2 ? 'ok' : 'cn'}">${esc(e.Estado)}</span>${notaEst}</td><td class="acc-c">${acc}</td></tr>`;
+  }).join('') || '<tr><td colspan="7" style="text-align:center;color:#888;padding:20px;">No hay egresos para este filtro.</td></tr>';
 
   const u = o => '/cartera/egresos?' + qsDe({ mes, tipo: fTipo, categoria: fCat, metodo: sMet.length === METODOS.length ? '' : sMet, cuenta: sCta.length === CUENTAS.length ? '' : sCta, estado: fEst, ...o });
   const sel = (n, et, ops, a) => `<select name="${n}"><option value="">${et}</option>${ops.map(o => `<option value="${esc(o)}"${a === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
@@ -316,7 +372,7 @@ ${porPagar.length ? `<div class="scroll"><table><tr><th>Semana</th><th>Empleado<
   ${sel('tipo', 'Todos los tipos', [TIPO_NOM, TIPO_GASTO], fTipo)}${sel('categoria', 'Todas las categorías', ['Nómina', ...CATEGORIAS], fCat)}${sel('estado', 'Todos los estados', ['Activo', 'Anulado', 'Por debitar'], fEst)}
   ${grupoChecks('metodo', 'Métodos', METODOS, sMet)}${grupoChecks('cuenta', 'Cuentas', CUENTAS, sCta)}
   <a class="btn" href="${esc(u({ tipo: '', categoria: '', metodo: '', cuenta: '', estado: '' }))}">Limpiar</a></form>
-<div class="scroll g"><table><tr><th>Pagado</th><th>Beneficiario / concepto</th><th>Método y cuenta</th><th class="num">Valor</th><th>Banco</th><th>Estado</th></tr>${filas}</table></div>
+<div class="scroll g"><table><tr><th>Pagado</th><th>Beneficiario / concepto</th><th>Método y cuenta</th><th class="num">Valor</th><th>Banco</th><th>Estado</th><th style="width:48px"></th></tr>${filas}</table></div>
 ${dialogos(emps)}
 ${abrirPagar}
 </body></html>`;
@@ -334,6 +390,7 @@ function rutas(app, auth) {
   });
   api('/cartera/egresos/registrar', (b, a) => registrarEgreso(b, a));
   api('/cartera/egresos/anular', (b, a) => anularEgreso(b, a));
+  api('/cartera/egresos/editar', (b, a) => editarEgreso(b, a));
   api('/cartera/egresos/debito', (b, a) => marcarDebito(b, a));
 }
 
