@@ -39,6 +39,11 @@ small{color:var(--gray-d);} h2,h3,h4{color:var(--navy);} h3{font-size:17px;}
 .vivo{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--gray-d);}
 .vivo i{width:8px;height:8px;border-radius:50%;background:#22a05a;box-shadow:0 0 0 3px rgba(34,160,90,.15);}
 
+/* ayuda plegable "Cómo se calcula" */
+details.ayuda{margin:0 0 12px;font-size:13px;color:var(--gray-d);} details.ayuda>summary{cursor:pointer;width:max-content;}
+details.ayuda>summary:hover{color:var(--navy);} details.ayuda ul{margin:8px 0 0;padding:12px 16px 12px 32px;background:#fff;border:1px solid var(--line);border-radius:8px;}
+details.ayuda li+li{margin-top:4px;}
+
 /* barra de herramientas */
 .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 16px;}
 .nav:empty{display:none;}

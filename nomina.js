@@ -571,7 +571,11 @@ ${layout.cabecera({ titulo: 'Nómina — semana ' + lunes + ' → ' + domingo, s
     <span class="vivo"><i></i>Actualizado hace ${edadCacheSegundos('PROGRAMACION_DIARIA') ?? 0} s</span>
     <input type="hidden" name="volver" value="${esc(q(fecha, emp))}"><button class="btn">Actualizar</button></form>
 </div>
-<div class="aviso">Horas: inicio más tarde y fin más temprano entre lo programado y el check-in. Millas: se pagan todos los tramos menos el regreso a casa. Lo que falta por revisar queda en $0 y bloquea el cierre. Al cerrar un empleado, sus valores quedan congelados.</div>
+<details class="ayuda"><summary>Cómo se calcula</summary><ul>
+<li>Horas: se toma el inicio más tarde y el fin más temprano entre lo programado y el check-in</li>
+<li>Millas: se pagan todos los tramos menos el regreso a casa</li>
+<li>Lo que falta por revisar queda en $0 y no deja cerrar la semana</li>
+<li>Al cerrar un empleado, sus valores quedan congelados</li></ul></details>
 ${tar.hayColumna ? '' : '<div class="aviso r">Falta la columna <b>Tarifa_Hora</b> en la hoja EMPLEADOS: todos los montos salen en $0.00.</div>'}
 ${layout.kpis([['Horas pagadas', fmtDur(G.min)], ['Monto horas', usd(G.montoH)], ['Millas', usd(G.millas)], ['Propinas y bonos', usd(G.mas)], ['Descuentos', '− ' + usd(G.menos)], ['Total a pagar', usd(G.total)], ['Por revisar', G.rev, G.rev ? 'neg' : '']])}
 <table><tr><th>Empleado</th><th class="num">Servicios</th><th class="num">Horas pagadas</th><th class="num">Monto horas</th><th class="num">Millas</th><th class="num">Propinas y bonos</th><th class="num">Descuentos</th><th class="num">Total</th><th class="num">Por revisar</th><th>Estado</th></tr>${resumen}
