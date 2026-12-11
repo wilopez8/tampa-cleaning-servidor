@@ -396,9 +396,7 @@ function tablaPagos(lista, d, cobMap) {
     let acc = '';
     if (act) {
       const aplicar = libre > EPS, dep = !banco;
-      const prim = aplicar ? `<button class="btn mini hoy" onclick="pgAplicarSaldo('${esc(p.ID_Pago)}')">Aplicar saldo</button>` : (dep ? b('deposito', 'Depositado', 'btn mini hoy') : '');
-      const otros = (aplicar && dep ? b('deposito', 'Marcar depositado', 'mnu-i') : '') + b('anular', 'Anular ingreso', 'mnu-i pel');
-      acc = prim + `<details class="mnu"><summary class="btn mini">⋯</summary><div class="mnu-l">${otros}</div></details>`;
+      acc = layout.menuFila((aplicar ? `<button class="mnu-i" onclick="pgAplicarSaldo('${esc(p.ID_Pago)}')">Aplicar saldo</button>` : '') + (dep ? b('deposito', 'Marcar depositado', 'mnu-i') : ''), b('anular', 'Anular ingreso', 'mnu-i pel'));
     } else acc = `<small>Anulado por ${esc(p.Anulado_Por)}: ${esc(p.Motivo_Anulacion)}</small>`;
     return `<tr${act ? '' : ' class="anu"'}><td>${esc(normalizarFecha(p.Fecha_Recibido))}<br><small>${esc(p.ID_Pago)}</small></td><td>${quien}</td><td>${metodo}</td>
       <td class="num"><b>${usd(v)}</b></td><td>${bancoTxt}</td><td>${aplTxt}</td><td><span class="est ${act ? 'ok' : 'cn'}">${esc(p.Estado)}</span><br>${acc}</td></tr>`;

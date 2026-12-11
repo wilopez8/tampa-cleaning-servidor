@@ -60,4 +60,12 @@ function kpis(items) {
   return `<div class="kps">${items.map(([et, v, cls]) => `<div class="${esCero(v) ? 'z' : (cls === 'neg' ? 'r' : cls || '')}"><span>${esc(et)}</span><b>${v}</b></div>`).join('')}</div>`;
 }
 
-module.exports = { head, cabecera, kpis, esc };
+// Menú ⋯ de una fila de tabla: todas las acciones del registro van aquí, en orden fijo:
+// primero la principal, luego las demás, y al final (separadas y en rojo) las que deshacen.
+function menuFila(items, peligro) {
+  items = (items || '').trim(); peligro = (peligro || '').trim();
+  if (!items && !peligro) return '';
+  return `<details class="mnu"><summary class="mas" title="Acciones" aria-label="Acciones">⋯</summary><div class="mnu-l">${items}${items && peligro ? '<div class="mnu-sep"></div>' : ''}${peligro}</div></details>`;
+}
+
+module.exports = { head, cabecera, kpis, menuFila, esc };

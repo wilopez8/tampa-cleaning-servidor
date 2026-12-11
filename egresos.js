@@ -258,7 +258,7 @@ async function paginaEgresos(query, admin) {
     const t = `${l.Empleado} · semana ${normalizarFecha(l.Semana_Inicio)} · ${usd(numero(l.Total))}`;
     const sem = normalizarFecha(l.Semana_Inicio);
     return `<tr${l.ID_Liquidacion === idPagar ? ' class="resaltado"' : ''}><td>${esc(sem)}<br><small>${E.liquidacion(l.ID_Liquidacion, { empleado: l.Empleado, semana: sem })}</small></td><td>${E.empleado(l.Empleado, { fecha: sem })}</td><td class="num">${esc(l.Servicios)}</td><td class="num"><b>${usd(numero(l.Total))}</b></td>
-      <td><button class="btn mini hoy" data-id="${esc(l.ID_Liquidacion)}" data-t="${esc(t)}" onclick="egPagarLiq(this)">Registrar pago</button></td></tr>`;
+      <td style="text-align:right">${layout.menuFila(`<button class="mnu-i" data-id="${esc(l.ID_Liquidacion)}" data-t="${esc(t)}" onclick="egPagarLiq(this)">Registrar pago</button>`)}</td></tr>`;
   }).join('');
 
   // ?pagar=LIQ-…: abre el pago de esa liquidación (lo usa el botón "Registrar pago" de la nómina)
@@ -289,8 +289,8 @@ async function paginaEgresos(query, admin) {
       : (e.Cuenta_Origen === EFECTIVO_MANO ? '<small>Efectivo (sin banco)</small>' : (act2 ? '<span class="est egp">Por debitar</span>' : '<small>—</small>'));
     const acc = act2
  
-? (porDebitar(e) ? `<button class="btn mini hoy" data-id="${esc(e.ID_Egreso)}" data-t="${esc(tDeb)}" onclick="egDebitar(this)">Debitado</button>` : '')
-        + `<details class="mnu"><summary class="btn mini">⋯</summary><div class="mnu-l"><button class="mnu-i pel" data-id="${esc(e.ID_Egreso)}" data-t="${esc(t)}" onclick="egAnular(this)">Anular egreso</button></div></details>`
+? layout.menuFila(porDebitar(e) ? `<button class="mnu-i" data-id="${esc(e.ID_Egreso)}" data-t="${esc(tDeb)}" onclick="egDebitar(this)">Marcar debitado</button>` : '',
+          `<button class="mnu-i pel" data-id="${esc(e.ID_Egreso)}" data-t="${esc(t)}" onclick="egAnular(this)">Anular egreso</button>`)
         : `<small>Anulado por ${esc(e.Anulado_Por)}: ${esc(e.Motivo_Anulacion)}</small>`;
     return `<tr${act2 ? '' : ' class="anu"'}><td>${esc(normalizarFecha(e.Fecha_Pago))}<br><small>${esc(e.ID_Egreso)}</small></td><td>${quien}</td>
       <td><span class="mp ${esc(String(e.Metodo).toLowerCase())}" style="margin-left:0;">${esc(e.Metodo)}</span><br><small>${esc(e.Cuenta_Origen)}${e.Referencia ? '<br>Ref. ' + esc(e.Referencia) : ''}</small></td>

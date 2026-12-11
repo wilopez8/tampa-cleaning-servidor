@@ -282,4 +282,4 @@ function rutas(app, auth) {
   });
 }
 
-module.exports = { rutas, paginaResumen, _t: { aMin, horario, porIniciar, iniciado, finalizado, fechaCobro, frecDe } };
+module.exports = { rutas, paginaResumen, _t: { aMin, horario, porIniciar, iniciado, finalizado, fechaCobro, frecDe }, frecuencias, fechaCobro, GRACIA_COBRO };

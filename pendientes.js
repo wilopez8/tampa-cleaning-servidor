@@ -552,11 +552,10 @@ async function paginaPendientes(query, admin) {
   const rows = vis.length ? vis.map(p => {
     const v = vencido(p, hoy);
     const id = esc(p.ID_Pendiente);
-    const acc = p.Estado === 'Abierto' ? `<button class="btn mini hoy" data-id="${id}" onclick="tpCerrar(this.dataset.id)">Resolver</button>
-      <details class="mnu"><summary class="btn mini">⋯</summary><div class="mnu-l">
+    const acc = p.Estado === 'Abierto' ? layout.menuFila(`<button class="mnu-i" data-id="${id}" onclick="tpCerrar(this.dataset.id)">Resolver</button>
         <button class="mnu-i" data-id="${id}" onclick="tpEditar(this.dataset.id)">Editar</button>
-        ${p.Estado_Envio === 'Enviado' ? `<button class="mnu-i" data-id="${id}" onclick="tpRecordar(this.dataset.id)">Recordar al responsable</button>` : ''}
-        <button class="mnu-i pel" data-id="${id}" onclick="tpCancelar(this.dataset.id)">Cancelar pendiente</button></div></details>` : '';
+        ${p.Estado_Envio === 'Enviado' ? `<button class="mnu-i" data-id="${id}" onclick="tpRecordar(this.dataset.id)">Recordar al responsable</button>` : ''}`,
+        `<button class="mnu-i pel" data-id="${id}" onclick="tpCancelar(this.dataset.id)">Cancelar pendiente</button>`) : '';
     const det = [['Observaciones', p.Observaciones], ['Seguimiento', p.Notas_Seguimiento], ['Cierre', p.Nota_Cierre && `${p.Nota_Cierre} — ${p.Cerrado_Por} ${p.Fecha_Cierre}`], ['Creado', `${p.Creado_Por} ${p.Fecha_Creacion}`], ['Último recordatorio', p.Ultimo_Recordatorio]]
       .filter(x => x[1]).map(x => `<div style="margin-top:6px;"><small>${esc(x[0])}</small><br><span style="white-space:pre-wrap">${esc(x[1])}</span></div>`).join('');
     return `<tr><td>${id}</td><td>${esc(p.Tipo)}</td><td>${p.Prioridad === 'Alta' ? '<span class="neg">❗</span> ' : ''}<b>${esc(p.Titulo)}</b>${p.ID_Programacion ? `<br><small>Servicio: ${enlaces.servicio(p.ID_Programacion)}</small>` : ''}<details${idSolo ? ' open' : ''}><summary><small>Detalle</small></summary>${det}</details></td>
@@ -577,7 +576,7 @@ ${sel('tipo', 'Todos los tipos', TIPOS, f.tipo)}<label><input type="checkbox" na
 <a class="btn" href="/pendientes?estado=">Todos</a> <a class="btn" href="/pendientes">Limpiar</a>
 ${f.responsable ? `<button type="button" class="btn" onclick="tpRecordarEmp(${esc(js(f.responsable))})">Recordar los abiertos de ${esc(f.responsable)}</button>` : ''}</form>
 ${avisoId}
-<table><tr><th>ID</th><th>Tipo</th><th>Pendiente</th><th>Cliente</th><th>Responsable</th><th>Fecha</th><th>Estado</th><th>Acciones</th></tr>${rows}</table>
+<table><tr><th>ID</th><th>Tipo</th><th>Pendiente</th><th>Cliente</th><th>Responsable</th><th>Fecha</th><th>Estado</th><th style="width:48px"></th></tr>${rows}</table>
 <script>var M=${js({ clientes: m.clientes.map(c => c.n), empleados: m.empleados.map(e => ({ n: e.n, wa: e.wa })) })}, TIPOS=${js(TIPOS)}, PRIOS=${js(PRIOS)}, EDIT=${js(datosEdicion(filas))}, PRE=${js(pre && !pre.error ? pre : null)};</script>
 <script>${SCRIPT_PEND}</script>
 </body></html>`;

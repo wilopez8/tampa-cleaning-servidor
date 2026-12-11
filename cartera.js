@@ -16,6 +16,8 @@ const err = g => ({ ok: false, general: g });
 // Acciones de una fila: un botón principal y el resto en el menú "⋯"
 const accBtn = (modo, txt, id, t, cls) => `<button class="${cls}" data-modo="${modo}" data-id="${esc(id)}" data-t="${esc(t)}" onclick="tcAbrir(this)">${txt}</button>`;
 const menuAcc = (principal, otros) => principal + `<details class="mnu"><summary class="btn mini">⋯</summary><div class="mnu-l">${otros}</div></details>`;
+// Menú ⋯ de una fila: todas las acciones adentro. peligro = las que deshacen (van al final, separadas y en rojo)
+const menuFila = (items, peligro) => layout.menuFila(items, peligro);
 
 function numero(t) {
   let s = String(t ?? '').replace(/[$\s]/g, '');
@@ -330,8 +332,17 @@ th{background:#f1f3f5;} tfoot td{font-weight:700;background:#f9fafb;}
 .num{text-align:right;white-space:nowrap;} .neg{color:#b91c1c;} .anu{color:#999;text-decoration:line-through;}
 .est{padding:2px 8px;border-radius:10px;font-size:12px;background:#e5e7eb;}
 .est.ok{background:#bbf7d0;} .est.rev{background:#fecaca;} .est.cn{background:#e5e7eb;color:#555;}
-.mp{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;margin-left:4px;color:#fff;background:#6b7280;}
-.mp.efectivo{background:#15803d;} .mp.cheque{background:#a16207;} .mp.zelle{background:#7e22ce;} .mp.venmo{background:#0369a1;}
+.mp{display:inline-block;margin-left:6px;font-size:12px;color:var(--gray-d);} .mp::before{content:'· ';}
+.cnav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 16px;} .cnav .sep{width:1px;height:24px;background:var(--line);margin:0 4px;}
+.cnav .per{min-width:150px;text-align:center;font-weight:600;} .cnav .sync{margin-left:auto;display:flex;gap:12px;align-items:center;font-size:13px;}
+.st{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;} .st i{width:8px;height:8px;border-radius:50%;flex:none;}
+small.stn{display:block;color:var(--gray-d);font-size:12.5px;margin-top:2px;}
+table.cob td{vertical-align:middle;padding:10px 14px;} td.fe{white-space:nowrap;color:var(--gray-d);font-variant-numeric:tabular-nums;} td.fe b{color:var(--navy);font-weight:500;}
+td.emp{color:var(--gray-d);font-size:13px;} td.cero{color:#c2c8cd;} td.pend{color:#b45309;} td.venc{color:#b91c1c;}
+tr.canc-c td{color:#9aa3ab;} td.acc-c{text-align:right;width:48px;}
+details.nvd summary{cursor:pointer;color:var(--gray-d);} details.nvd>div{text-align:left;}
+a.vcob{font-size:12.5px;margin-left:8px;}
+
 small{color:#777;}
 .scroll{max-height:340px;overflow:auto;margin-bottom:18px;border-radius:8px;} .scroll table{margin-bottom:0;overflow:visible;}
 .res th{position:sticky;top:0;z-index:1;} .res tfoot td{position:sticky;bottom:0;}
@@ -392,10 +403,20 @@ async function paginaCartera(query, admin, vista) {
   const enMes = cobros.filter(c => mes === 'todo' || c._fecha.startsWith(mes));
   const pgd = await P().datos();
   const pe = c => P().estadoCobro(c, pgd);
+  // Vencido: igual que la cartera vencida de Hoy (fecha regular de cobro de SITIOS + días de gracia). Devuelve los días desde la fecha de cobro, o 0
+  const R = require('./resumen');
+  let frec = {}; try { frec = await R.frecuencias(); } catch (e) { console.error('Cobros: no se pudieron leer las frecuencias de cobro:', e.message); }
+  const venc = c => {
+    const e = pe(c); if (!e || e.saldo <= 0.004) return 0;
+    const f = frec[c.Cliente], cobro = f ? R.fechaCobro(c._fecha, f.fr, f.ref) : c._fecha;
+    const d = Math.round((Date.parse(hoy + 'T00:00:00Z') - Date.parse(cobro + 'T00:00:00Z')) / 86400000);
+    return d - R.GRACIA_COBRO > 0 ? d : 0;
+  };
+  const sinMetodo = cliente => !(tar.mapa[cliente] && tar.mapa[cliente].metodo);
 
   const mp = cliente => {
     const t = tar.mapa[cliente];
-    if (!t || !t.metodo) return '<span class="mp" title="Sin método de pago en SITIOS">¿Pago?</span>';
+    if (!t || !t.metodo) return '<span class="mp" title="Falta el método de pago en SITIOS">sin método de pago</span>';
     const k = t.metodo.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]/g, '');
     return `<span class="mp ${k}" title="${esc(t.nota)}">${esc(t.metodo)}</span>`;
   };
@@ -412,71 +433,94 @@ async function paginaCartera(query, admin, vista) {
 
   const fCli = String(query.cliente || '').trim();
   const cliExacto = clientes.includes(fCli);
-  const ESTADOS = ['Por confirmar', 'Ejecutado', 'Cancelado', 'Sin tarifa', 'Pendiente de pago'];
+  const ESTADOS = ['Por confirmar', 'Ejecutado', 'Cancelado', 'Sin tarifa', 'Pendiente de pago', 'Vencido', 'Sin método de pago'];
   const fEst = ESTADOS.includes(query.estado) ? query.estado : '';
   const baseUrl = soloClientes ? '/cartera/clientes?' : '/cartera?';
   const url = (o, b) => (b || baseUrl) + Object.entries({ mes, cliente: fCli, estado: fEst, ...o }).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
 
-  const vis = enMes.filter(c => (!fCli || (cliExacto ? c.Cliente === fCli : c.Cliente.toLowerCase().includes(fCli.toLowerCase()))) && (!fEst || (fEst === 'Sin tarifa' ? c._sinTarifa : fEst === 'Pendiente de pago' ? ((pe(c) || {}).saldo > 0) : c.Estado === fEst)))
+  const vis = enMes.filter(c => (!fCli || (cliExacto ? c.Cliente === fCli : c.Cliente.toLowerCase().includes(fCli.toLowerCase()))) && (!fEst || (fEst === 'Sin tarifa' ? c._sinTarifa : fEst === 'Pendiente de pago' ? ((pe(c) || {}).saldo > 0) : fEst === 'Vencido' ? venc(c) > 0 : fEst === 'Sin método de pago' ? sinMetodo(c.Cliente) : c.Estado === fEst)))
     .sort((a, b) => a._fecha.localeCompare(b._fecha) || a.Cliente.localeCompare(b.Cliente));
 
   const orden = [...clientes].sort((a, b) => ((res[b].conf + res[b].sin > 0) - (res[a].conf + res[a].sin > 0)) || ((res[b].base + res[b].nov) - (res[a].base + res[a].nov)) || a.localeCompare(b));
     const filasRes = orden.map(k => { const x = res[k];
-    return `<tr data-n="${esc(k.toLowerCase())}"><td><a href="${esc(E.url.cliente(k, mes, 'cobros'))}">${esc(k)}</a>${mp(k)} <a title="Ver los servicios de este cliente" href="${esc('/cartera?mes=' + mes + '&cliente=' + encodeURIComponent(k))}">⇩</a></td><td class="num">${x.n}</td><td class="num">${usd(x.base)}</td><td class="num">${usd(x.nov)}</td><td class="num"><b>${usd(r2(x.base + x.nov))}</b></td><td class="num">${usd(r2(x.cob))}</td><td class="num">${x.sal > 0.004 ? `<span class="est rev">${usd(r2(x.sal))}</span>` : usd(0)}</td>
-      <td class="num">${x.conf ? `<span class="est rev">${x.conf}</span>` : '0'}</td><td class="num">${x.sin ? `<span class="est rev">${x.sin}</span>` : '0'}</td></tr>`;
+    return `<tr data-n="${esc(k.toLowerCase())}"><td><a href="${esc(E.url.cliente(k, mes, 'cobros'))}">${esc(k)}</a>${mp(k)} <a class="vcob" title="Ver los cobros de este cliente" href="${esc('/cartera?mes=' + mes + '&cliente=' + encodeURIComponent(k))}">ver cobros</a></td><td class="num">${x.n}</td><td class="num">${usd(x.base)}</td><td class="num">${usd(x.nov)}</td><td class="num"><b>${usd(r2(x.base + x.nov))}</b></td><td class="num">${usd(r2(x.cob))}</td><td class="num ${x.sal > 0.004 ? 'neg' : 'cero'}">${usd(x.sal > 0.004 ? r2(x.sal) : 0)}</td>
+      <td class="num ${x.conf ? 'pend' : 'cero'}">${x.conf}</td><td class="num ${x.sin ? 'neg' : 'cero'}">${x.sin}</td></tr>`;
   }).join('') || '<tr><td colspan="9" style="text-align:center;color:#888;padding:20px;">No hay cobros en este período.</td></tr>';
 
+  const DIAS_C = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'], MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const fechaC = f => { const d = new Date(f + 'T00:00:00Z'); return `<b>${DIAS_C[d.getUTCDay()]} ${d.getUTCDate()}</b> ${MES_C[d.getUTCMonth()]}${mes === 'todo' ? ' ' + d.getUTCFullYear() : ''}`; };
+  const punto = (color, txt, nota) => `<span class="st"><i style="background:${color}"></i>${esc(txt)}</span>${nota ? `<small class="stn">${nota}</small>` : ''}`;
+  // Estado del cobro y de su pago en una sola columna
+  const estadoC = c => {
+    if (c.Estado === 'Por confirmar') return punto('#d97706', 'Por confirmar', esc(c.Motivo || ''));
+    if (c.Estado === 'Cancelado') return punto('#c2c8cd', 'Cancelado', esc(c.Motivo || ''));
+    const e = pe(c), v = venc(c);
+    if (!e || e.clave === 'sin') return punto('#b91c1c', 'Sin tarifa', 'Sin tarifa en SITIOS');
+    if (e.clave === 'pagado') return punto('#22a05a', 'Cobrado');
+    if (e.clave === 'cortesia') return punto('#22a05a', 'Cortesía');
+    if (v) return punto('#b91c1c', 'Vencido', `${v} días desde la fecha de cobro${e.clave === 'parcial' ? ' · pagado ' + usd(e.aplicado) : ''}`);
+    if (e.clave === 'parcial') return punto('#d97706', 'Parcial', 'Pagado ' + usd(e.aplicado));
+    return punto('#d97706', 'Pendiente');
+  };
   const filasDet = vis.map(c => {
     const titulo = `${c.Cliente} · ${c._fecha}`;
-    
-    const bp = (m, txt) => accBtn(m, txt, c.ID_Cobro, titulo, 'btn mini hoy');
     const bm = (m, txt) => accBtn(m, txt, c.ID_Cobro, titulo, 'mnu-i pel');
     const bn = (m, txt) => accBtn(m, txt, c.ID_Cobro, titulo, 'mnu-i');
-    const saldo = (pe(c) || {}).saldo > 0.004;
+    const e = pe(c), saldo = (e || {}).saldo > 0.004, v = venc(c);
+    const idPrg = String(c.IDs_Programacion || '').split(',').map(x => x.trim()).filter(Boolean)[0];
+    const ver = (idPrg ? `<a class="mnu-i" href="${esc(E.url.servicio(idPrg))}">Ver servicio</a>` : '') + `<a class="mnu-i" href="${esc(E.url.cliente(c.Cliente, c._fecha.slice(0, 7), 'cobros'))}">Ver ficha del cliente</a>`;
     let acc = '';
-    if (c.Estado === 'Por confirmar') acc = menuAcc(bp('ejecutar', 'Ejecutado'), bm('cancelar', 'Cancelar servicio'));
-    else if (c.Estado === 'Ejecutado' && saldo) acc = menuAcc(`<a class="btn mini hoy" href="${esc(E.url.registrarIngreso(c.Cliente, c._fecha, c.ID_Cobro))}">Registrar ingreso</a>`, bn('novedad', '+ Novedad') + bm('cancelar', 'Cancelar servicio'));
-    else if (c.Estado === 'Ejecutado') acc = menuAcc(bp('novedad', '+ Novedad'), bm('cancelar', 'Cancelar servicio'));
-    else if (c.Estado === 'Cancelado' && c.Decision === 'Manual') acc = bp('ejecutar', 'Ejecutado');
-  
-    const nvHtml = c._nvs.length ? `<details><summary><small>${c._nvs.filter(n => n.Estado === 'Activa').length} novedad(es) · ${usd(c._nov)}</small></summary>${c._nvs.map(n => `<div${n.Estado !== 'Activa' ? ' class="anu"' : ''}><small>${esc(n.Tipo)}: ${esc(n.Detalle)} (${usd(numero(n.Monto) || 0)}) · ${esc(n.Registrado_Por)}${n.Estado === 'Activa'
+    if (c.Estado === 'Por confirmar') acc = menuFila(bn('ejecutar', 'Marcar ejecutado') + ver, bm('cancelar', 'Cancelar servicio'));
+    else if (c.Estado === 'Ejecutado') acc = menuFila((saldo ? `<a class="mnu-i" href="${esc(E.url.registrarIngreso(c.Cliente, c._fecha, c.ID_Cobro))}">Registrar ingreso</a>` : '') + bn('novedad', 'Agregar novedad') + ver, bm('cancelar', 'Cancelar servicio'));
+    else if (c.Estado === 'Cancelado') acc = menuFila((c.Decision === 'Manual' ? bn('ejecutar', 'Marcar ejecutado') : '') + ver);
+
+    const nvHtml = c._nvs.length ? `<details class="nvd"><summary><small>${c._nov >= 0 ? '+ ' : ''}${usd(c._nov)} · ${c._nvs.filter(n => n.Estado === 'Activa').length} novedad(es)</small></summary>${c._nvs.map(n => `<div${n.Estado !== 'Activa' ? ' class="anu"' : ''}><small>${esc(n.Tipo)}: ${esc(n.Detalle)} (${usd(numero(n.Monto) || 0)}) · ${esc(n.Registrado_Por)}${n.Estado === 'Activa'
     ? ` <button class="btn mini" data-modo="anular" data-id="${esc(n.ID_Novedad)}" data-t="${esc('Anular novedad ' + n.ID_Novedad)}" onclick="tcAbrir(this)">Anular</button>`
     : ' · anulada: ' + esc(n.Motivo_Anulacion)}</small></div>`).join('')}</details>` : '<small>—</small>';
-    const cls = c.Estado === 'Ejecutado' ? (c._sinTarifa ? 'rev' : 'ok') : (c.Estado === 'Por confirmar' ? 'rev' : 'cn');
-      return `<tr><td>${esc(c._fecha)}</td><td>${E.cliente(c.Cliente, { mes: c._fecha.slice(0, 7), tab: 'cobros' })}${mp(c.Cliente)}${c.Pagador && c.Pagador !== c.Cliente ? `<br><small>Paga: ${esc(c.Pagador)}</small>` : ''}</td>
-        <td><small>${String(c.Empleados || '').split(',').map(x => x.trim()).filter(Boolean).map(x => E.empleado(x, { fecha: c._fecha })).join(', ')}</small></td>
-        <td><span class="est ${cls}">${esc(c.Estado)}</span>${c._sinTarifa ? '<br><small class="neg">Sin tarifa en SITIOS</small>' : ''}${c.Motivo ? `<br><small>${esc(c.Motivo)}</small>` : ''}</td>
-        <td class="num">${c.Estado === 'Ejecutado' && c._base ? usd(c._base) : '—'}</td><td>${nvHtml}</td>
-        <td class="num"><b>${c.Estado === 'Ejecutado' ? usd(c._total) : '—'}</b></td><td>${P().badgePago(pe(c))}</td><td>${acc}</td></tr>`;
-  }).join('') || '<tr><td colspan="9" style="text-align:center;color:#888;padding:20px;">Sin servicios para este filtro.</td></tr>';
+    const ej = c.Estado === 'Ejecutado';
+    const sCls = !ej || !e || !saldo ? 'cero' : (v ? 'venc' : 'pend');
+      return `<tr class="${c.Estado === 'Cancelado' ? 'canc-c' : ''}"><td class="fe">${fechaC(c._fecha)}</td><td>${E.cliente(c.Cliente, { mes: c._fecha.slice(0, 7), tab: 'cobros' })}${c.Pagador && c.Pagador !== c.Cliente ? `<small class="stn">Paga: ${esc(c.Pagador)}</small>` : ''}</td>
+        <td class="emp">${String(c.Empleados || '').split(',').map(x => x.trim()).filter(Boolean).map(x => E.empleado(x, { fecha: c._fecha })).join(', ')}</td>
+        <td>${estadoC(c)}</td>
+        <td class="num${ej ? '' : ' cero'}">${ej ? usd(c._total) : '—'}${c._nvs.length ? nvHtml : ''}</td>
+        <td class="num ${sCls}">${ej && e ? usd(e.saldo) : '—'}</td><td class="acc-c">${acc}</td></tr>`;
+  }).join('') || '<tr><td colspan="7" style="text-align:center;color:#888;padding:20px;">Sin servicios para este filtro.</td></tr>';
 
   const sel = (nombre, etiqueta, opciones, actual) => `<select name="${nombre}"><option value="">${etiqueta}</option>${opciones.map(o => `<option value="${esc(o)}"${actual === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   const etiquetaMes = mes === 'todo' ? 'Todo el histórico' : mes;
-  const mesNav = mes === 'todo' ? '' : `<a class="btn" href="${esc(url({ mes: sumarMes(mes, -1) }))}">←</a>
-    <a class="btn hoy" href="${esc(url({ mes: hoy.slice(0, 7) }))}">Este mes</a><a class="btn" href="${esc(url({ mes: sumarMes(mes, 1) }))}">→</a>`;
+  const MESES_L = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const mRef = mes === 'todo' ? hoy.slice(0, 7) : mes, [aRef, nRef] = [+mRef.slice(0, 4), +mRef.slice(5, 7)];
+  const anios = []; for (let a = Math.min(aRef, 2024); a <= Math.max(aRef, +hoy.slice(0, 4) + 1); a++) anios.push(a);
+  const periodo = mes === 'todo' ? 'Todo el histórico' : MESES_L[nRef - 1] + ' de ' + aRef;
+  const mesNav = `<a class="btn" href="${esc(url({ mes: mes === 'todo' ? hoy.slice(0, 7) : sumarMes(mes, -1) }))}" title="Anterior">←</a><b class="per">${esc(periodo)}</b><a class="btn" href="${esc(url({ mes: mes === 'todo' ? hoy.slice(0, 7) : sumarMes(mes, 1) }))}" title="Siguiente">→</a><span class="sep"></span>
+    <select aria-label="Mes" onchange="location=this.value">${MESES_L.map((n, i) => `<option value="${esc(url({ mes: aRef + '-' + String(i + 1).padStart(2, '0') }))}"${mes !== 'todo' && i + 1 === nRef ? ' selected' : ''}>${n}</option>`).join('')}${mes === 'todo' ? '<option selected>Todo</option>' : ''}</select>
+    <select aria-label="Año" onchange="location=this.value">${anios.map(a => `<option value="${esc(url({ mes: a + '-' + String(nRef).padStart(2, '0') }))}"${a === aRef && mes !== 'todo' ? ' selected' : ''}>${a}</option>`).join('')}${mes === 'todo' ? '<option selected>Todos</option>' : ''}</select>
+    <a class="btn${mes === 'todo' ? ' hoy' : ''}" href="${esc(url({ mes: mes === 'todo' ? hoy.slice(0, 7) : 'todo' }))}">Todo el histórico</a>${mes !== 'todo' && mes !== hoy.slice(0, 7) ? `<a class="btn" href="${esc(url({ mes: hoy.slice(0, 7) }))}">Mes actual</a>` : ''}`;
+  const kpisMes = layout.kpis([['Servicios ejecutados', G.n], ['Valor servicios', usd(G.base)], ['Novedades', usd(G.nov)], ['Total a cobrar', usd(r2(G.base + G.nov))], ['Cobrado', usd(r2(G.cob))], ['Saldo', usd(r2(G.sal)), G.sal > 0.004 ? 'neg' : '']]);
+  const minSync = ultimaSync ? Math.floor((Date.now() - ultimaSync) / 60000) : null;
+  const nSinMetodo = new Set(enMes.filter(c => c.Estado !== 'Cancelado' && sinMetodo(c.Cliente)).map(c => c.Cliente)).size;
 
   return `${layout.head('Cartera ' + etiquetaMes, CSS + P().CSS_PAGOS)}
 ${layout.cabecera({ titulo: (soloClientes ? 'Cobros por cliente — ' : 'Cobros — ') + etiquetaMes, seccion: soloClientes ? 'clientes' : 'cartera', activa: 'cobros', admin, mes })}
-<div class="nav">${mesNav}
-  <a class="btn" href="${esc(url({ mes: mes === 'todo' ? hoy.slice(0, 7) : 'todo' }))}">${mes === 'todo' ? 'Ver por mes' : 'Ver todo el histórico'}</a>
-  <a class="btn" href="${esc(url({ sync: '1' }))}">Sincronizar ahora</a>
+<div class="cnav">${mesNav}
+  <span class="sync">${minSync !== null ? `<span class="vivo"><i></i>Sincronizado con la agenda ${minSync < 1 ? 'hace un momento' : 'hace ' + minSync + ' min'}</span>` : ''}<a href="${esc(url({ sync: '1' }))}">Sincronizar ahora</a></span>
 </div>
 ${errSync ? `<div class="aviso r">No se pudo sincronizar con la agenda: ${esc(errSync)}</div>` : ''}
 ${tar.hayColumna ? '' : '<div class="aviso r">Falta la columna <b>Tarifa_Servicio</b> en la hoja SITIOS: ningún servicio tendrá valor.</div>'}
-${(G.conf || G.sin) ? `<div class="aviso y">${G.conf ? `<a href="${esc(url({ estado: 'Por confirmar' }, '/cartera?'))}">${G.conf} servicio(s) por confirmar</a> (sin cerrar: márcalos Ejecutado o Cancelado).` : ''} ${G.sin ? `<a href="${esc(url({ estado: 'Sin tarifa' }, '/cartera?'))}">${G.sin} servicio(s) sin tarifa</a> (llena Tarifa_Servicio en SITIOS y pulsa Sincronizar, o registra un "Valor final").` : ''}</div>` : ''}
+${(G.conf || G.sin || nSinMetodo) ? `<div class="aviso y">${[G.conf ? `<a href="${esc(url({ estado: 'Por confirmar' }, '/cartera?'))}">${G.conf} servicio(s) por confirmar</a> · márcalos Ejecutado o Cancelado` : '', G.sin ? `<a href="${esc(url({ estado: 'Sin tarifa' }, '/cartera?'))}">${G.sin} servicio(s) sin tarifa</a> · llena Tarifa_Servicio en SITIOS y sincroniza, o registra un "Valor final"` : '', nSinMetodo ? `<a href="${esc(url({ estado: 'Sin método de pago' }, '/cartera?'))}">${nSinMetodo} cliente(s) sin método de pago</a> en SITIOS` : ''].filter(Boolean).join(' &nbsp;·&nbsp; ')}</div>` : ''}
 <details class="ayuda"><summary>Cómo se calcula · servicios desde ${esc(cfg.inicio)}</summary><ul>
 <li>Un cobro es un cliente en un día; si va un equipo, sigue siendo un solo cobro</li>
 <li>Total = valor del servicio + novedades de cobro (se registran desde la agenda)</li>
 <li>Las inspecciones no se cobran</li>
 <li>La fecha de inicio se cambia en la hoja CONFIG_CARTERA</li></ul></details>
-${soloClientes ? `<input type="search" placeholder="Buscar cliente..." oninput="tcBuscar(this.value)" style="padding:7px;border:1px solid #ccc;border-radius:6px;font-size:14px;margin-bottom:8px;width:260px;"><div class="scroll g"><table class="res"><tr><th>Cliente</th><th class="num">Servicios ejecutados</th><th class="num">Valor servicios</th><th class="num">Novedades</th><th class="num">Total a cobrar</th><th class="num">Cobrado</th><th class="num">Saldo</th><th class="num">Por confirmar</th><th class="num">Sin tarifa</th></tr>${filasRes}
+${soloClientes ? `${kpisMes}<div class="filtros"><input type="search" placeholder="Buscar cliente" oninput="tcBuscar(this.value)" style="width:260px"></div><div><table class="res"><tr><th>Cliente</th><th class="num">Servicios ejecutados</th><th class="num">Valor servicios</th><th class="num">Novedades</th><th class="num">Total a cobrar</th><th class="num">Cobrado</th><th class="num">Saldo</th><th class="num">Por confirmar</th><th class="num">Sin tarifa</th></tr>${filasRes}
 <tfoot><tr><td>Total</td><td class="num">${G.n}</td><td class="num">${usd(G.base)}</td><td class="num">${usd(G.nov)}</td><td class="num">${usd(r2(G.base + G.nov))}</td><td class="num">${usd(r2(G.cob))}</td><td class="num">${usd(r2(G.sal))}</td><td class="num">${G.conf}</td><td class="num">${G.sin}</td></tr></tfoot></table></div>` : ''}
 
-${soloClientes ? '' : `${layout.kpis([['Servicios ejecutados', G.n], ['Valor servicios', usd(G.base)], ['Novedades', usd(G.nov)], ['Total a cobrar', usd(r2(G.base + G.nov))], ['Cobrado', usd(r2(G.cob))], ['Saldo', usd(r2(G.sal)), G.sal > 0.004 ? 'neg' : '']])}
+${soloClientes ? '' : `${kpisMes}
 <form class="filtros" method="GET" action="/cartera"><input type="hidden" name="mes" value="${esc(mes)}">
   <input type="search" name="cliente" list="lstCli" value="${esc(fCli)}" placeholder="Buscar cliente..." autocomplete="off" onchange="this.form.submit()" style="padding:7px;border:1px solid #ccc;border-radius:6px;font-size:14px;width:260px;"><datalist id="lstCli">${clientes.map(k => `<option value="${esc(k)}">`).join('')}</datalist>${sel('estado', 'Todos los estados', ESTADOS, fEst)}
   <a class="btn" href="${esc(url({ cliente: '', estado: '' }))}">Limpiar</a></form>
-<div class="scroll g"><table class="tf"><tr><th>Fecha</th><th>Cliente / pago</th><th>Empleados</th><th>Estado</th><th class="num">Valor</th><th>Novedades</th><th class="num">Total</th><th>Pago</th><th>Acciones</th></tr>${filasDet}</table></div>`}
+<table class="tf cob"><tr><th>Fecha</th><th>Cliente</th><th>Empleados</th><th>Estado</th><th class="num">Total</th><th class="num">Saldo</th><th style="width:48px"></th></tr>${filasDet}</table>`}
 <dialog id="dlg"><h3 id="dt" style="margin-top:0;"></h3>
   <label id="rt">Tipo<select id="dtipo" onchange="tcTipo()">${TIPOS_NV.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
   <label id="rd">Detalle (obligatorio)<input type="text" id="dd" maxlength="200"></label>
@@ -587,7 +631,7 @@ function lineaDeVidaH(r, quejas, cambios, pends, cobro, notas) {
 
 function badgeMetodo(tar, cliente) {
   const t = tar.mapa[cliente];
-  if (!t || !t.metodo) return '<span class="mp" title="Sin método de pago en SITIOS">¿Pago?</span>';
+  if (!t || !t.metodo) return '<span class="mp" title="Falta el método de pago en SITIOS">sin método de pago</span>';
   const k = t.metodo.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]/g, '');
   return `<span class="mp ${k}" title="${esc(t.nota)}">${esc(t.metodo)}</span>`;
 }

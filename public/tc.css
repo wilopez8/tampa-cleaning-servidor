@@ -121,6 +121,10 @@ dialog h3{margin:0 0 12px;font-size:18px;}
 a.mnu-i:hover{text-decoration:none;} .mnu-i{display:block;width:100%;text-align:left;background:none;border:0;padding:8px 10px;border-radius:6px;font:inherit;font-size:14px;cursor:pointer;color:var(--navy);}
 .mnu-i:hover{background:#f3f5f7;} .mnu-i.pel{color:#b91c1c;}
 
+/* botón ⋯ de las filas (todas las acciones de un registro van en este menú) */
+.mnu>summary.mas{list-style:none;cursor:pointer;border:0;background:none;font-size:18px;line-height:1;padding:4px 8px;border-radius:6px;color:var(--gray-d);} .mnu>summary.mas:hover{background:#eef1f3;}
+.mnu-sep{height:1px;background:var(--line);margin:4px 0;}
+
 /* avisos emergentes */
 #tc-toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:10px;z-index:9999;}
 .tc-toast{background:var(--navy);color:#fff;padding:12px 16px;border-radius:10px;border-left:4px solid #22a05a;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:380px;white-space:pre-wrap;font-size:14px;transition:opacity .3s;}
