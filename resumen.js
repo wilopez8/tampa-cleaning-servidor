@@ -145,20 +145,38 @@ function itemCartera(g) {
 }
 
 // ---------- piezas de pantalla ----------
-const sec = (titulo, n, items, vacio, pie) => `<details class="sec" ><summary>${esc(titulo)}<span class="cnt">${n}</span></summary>${items.length ? items.join('') : `<p class="vacio">${vacio}</p>`}${pie ? `<p class="pie">${pie}</p>` : ''}<div class="fin"></div></details>`;
+// Una fila de un panel: en cero queda gris y no se abre; con algo, se abre para ver la lista.
+// o: { abierto, dot (color del punto), nota (texto gris tras el título), valor (HTML en lugar del número) }
+const sec = (titulo, n, items, vacio, pie, o = {}) => {
+  const dot = o.dot ? `<i class="dot" style="background:${n ? o.dot : '#d6dbe0'}"></i>` : '';
+  const nota = o.nota ? ` <small class="nt">· ${esc(o.nota)}</small>` : '';
+  const rojo = items.some(x => /class="it rojo/.test(x));
+  if (!n) return `<div class="fl z"><div class="t"><span class="car"></span>${dot}${esc(titulo)}${nota}<span class="n">0</span></div></div>`;
+  return `<details class="fl"${o.abierto ? ' open' : ''}><summary><span class="car">▶</span>${dot}${esc(titulo)}${nota}<span class="n${rojo ? ' r' : ''}">${o.valor || n}</span></summary><div class="its">${items.join('')}</div>${pie ? `<p class="pie">${pie}</p>` : ''}</details>`;
+};
+const panel = (titulo, sub, enlace, filas) => `<div class="pan"><h3>${esc(titulo)}${sub ? ` <small>${esc(sub)}</small>` : ''}${enlace || ''}</h3>${filas}</div>`;
 const masQue = (total, mostrados) => total > mostrados ? `<p class="vacio">y ${total - mostrados} más…</p>` : '';
 
 const CSS_RES = `
-.g3,.g2{display:grid;gap:14px;align-items:start;} .g3{grid-template-columns:repeat(3,minmax(0,1fr));} .g2{grid-template-columns:repeat(2,minmax(0,1fr));}
-.g3 details.sec,.g2 details.sec{margin:0;}
-@media(max-width:800px){.g3,.g2{grid-template-columns:1fr;gap:10px;}}
-.h2r{margin:24px 0 10px;font-size:18px;} .h2r small{font-weight:400;}
-.it{border-left:4px solid #cdd3d9;background:#f7f9fb;border-radius:8px;padding:8px 12px;margin:0 0 8px;line-height:1.35;}
-.it.verde{border-left-color:#16a34a;} .it.amarillo{border-left-color:#eab308;} .it.rojo{border-left-color:#dc2626;background:#fff7f7;}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin:0 0 16px;}
+@media(max-width:800px){.cols{grid-template-columns:1fr;}}
+.pan{background:#fff;border:1px solid var(--line);border-radius:12px;margin:0 0 16px;} .cols .pan{margin:0;}
+.pan h3{margin:0;padding:12px 16px;font-size:15px;font-weight:600;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:baseline;}
+.pan h3 small{font-weight:400;font-size:13px;color:var(--gray-d);} .pan h3 a{margin-left:auto;font-size:13px;font-weight:500;}
+.fl{border-top:1px solid #eef1f3;} .pan h3+.fl{border-top:0;}
+.fl>summary,.fl>.t{list-style:none;display:flex;align-items:center;gap:8px;padding:10px 16px;font-size:14px;}
+.fl>summary{cursor:pointer;} .fl>summary::-webkit-details-marker{display:none;} .fl>summary:hover{background:#fafbfc;}
+.fl .n{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap;} .fl .n.r{color:#b91c1c;}
+.fl .nt{color:var(--gray-d);font-size:12.5px;}
+.fl .car{width:12px;color:var(--gray);font-size:10px;transition:transform .15s;} .fl[open] .car{transform:rotate(90deg);}
+.fl.z{color:#9aa3ab;} .fl.z .n{color:#c2c8cd;font-weight:400;}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;}
+.its{padding:0 16px 8px 36px;} .fl>.pie{padding:0 16px 12px 36px;}
+.it{border-left:3px solid #cdd3d9;padding:4px 12px;margin:0 0 8px;line-height:1.35;font-size:13.5px;}
+.it.verde{border-left-color:#16a34a;} .it.amarillo{border-left-color:#eab308;} .it.rojo{border-left-color:#dc2626;}
 .it .ds{font-size:13px;font-weight:500;} .it.verde .ds{color:#15803d;} .it.amarillo .ds{color:#8a6100;} .it.rojo .ds{color:#b91c1c;} .it a.ver{font-size:12.5px;font-weight:600;white-space:nowrap;}
 .fila{display:flex;justify-content:space-between;gap:12px;align-items:center;}
 .dias{text-align:center;min-width:92px;} .dias b{display:block;font-size:28px;line-height:1;font-variant-numeric:tabular-nums;} .dias small{font-size:11px;}
-.cnt{display:inline-block;min-width:24px;text-align:center;padding:0 8px;border-radius:999px;background:#e8ebee;font-size:12.5px;margin-left:8px;font-weight:600;}
 .vacio{color:var(--gray-d);font-size:13px;margin:0 0 10px;} .pie{margin:4px 0 0;font-size:13px;} .fin{height:12px;}`;
 
 async function paginaResumen(query, admin) {
@@ -182,7 +200,7 @@ async function paginaResumen(query, admin) {
   });
   Object.values(cH).forEach(l => l.sort(ordenar));
   const rojoHoy = [...cH.ini, ...cH.curso, ...cH.fin].filter(x => x.s.n === 'rojo').length;
-  const colH = (titulo, l) => sec(titulo, l.length, l.map(x => itemServicio(x.r, x.s)), 'Sin servicios.');
+  const colH = (titulo, l, dot, abierto) => sec(titulo, l.length, l.map(x => itemServicio(x.r, x.s)), 'Sin servicios.', '', { dot, abierto });
 
   // ----- mañana -----
   const cM = { sin: [], por: [], ok: [] };
@@ -193,7 +211,7 @@ async function paginaResumen(query, admin) {
     else if (r._estado === 'Confirmado') cM.ok.push({ r, s: { n: 'verde', t: 'Confirmado' } });
   });
   Object.values(cM).forEach(l => l.sort(ordenar));
-  const colM = (titulo, l) => sec(titulo, l.length, l.map(x => itemServicio(x.r, x.s)), 'Sin servicios.');
+  const colM = colH;
   const sinNotifRojo = cM.sin.some(x => x.s.n === 'rojo');
 
   // ----- pendientes -----
@@ -237,8 +255,9 @@ async function paginaResumen(query, admin) {
 
   // ----- cartera -----
   const blC = cart
-    ? sec('Cartera vencida (más de ' + GRACIA_COBRO + ' días después de la fecha regular de cobro)', cart.venc.length, cart.venc.slice(0, TOP_CARTERA).map(itemCartera).concat(masQue(cart.venc.length, TOP_CARTERA) ? [masQue(cart.venc.length, TOP_CARTERA)] : []),
-      'No hay clientes con cartera vencida.', 'Ordenado por días desde el último servicio pendiente de pago · <a href="/cartera/clientes">Ver clientes en Cartera</a> · <a href="/cartera/pagos">Ingresos</a>')
+    ? sec('Cartera vencida', cart.venc.length, cart.venc.slice(0, TOP_CARTERA).map(itemCartera).concat(masQue(cart.venc.length, TOP_CARTERA) ? [masQue(cart.venc.length, TOP_CARTERA)] : []),
+      'No hay clientes con cartera vencida.', 'Ordenado por días desde el último servicio pendiente de pago · <a href="/cartera/clientes">Ver clientes en Cartera</a> · <a href="/cartera/pagos">Ingresos</a>',
+      { nota: 'más de ' + GRACIA_COBRO + ' días después de la fecha de cobro', valor: `<span class="r" style="color:#b91c1c">${usd(Math.round(cart.total * 100) / 100)} · ${cart.venc.length} ${cart.venc.length === 1 ? 'cliente' : 'clientes'}</span>` })
     : '';
 
   const edad = edadCacheSegundos('PROGRAMACION_DIARIA');
@@ -258,14 +277,11 @@ ${layout.cabecera({ titulo: 'Hoy — ' + diaSemana(hoy) + ' ' + hoy, seccion: 'h
   <input type="hidden" name="volver" value="/resumen"><button class="btn">Actualizar</button></form></div>
 ${errores.length ? `<div class="aviso r">No se pudo cargar: ${esc(errores.join(', '))}. Revisa los logs de Render.</div>` : ''}
 ${kp6}
-<h3 class="h2r">Hoy <small>· ${fechaLeg(hoy)}</small></h3>
-<div class="g3">${colH('Por iniciar', cH.ini)}${colH('Iniciado', cH.curso)}${colH('Finalizado', cH.fin)}</div>
-<h3 class="h2r">Mañana <small>· ${fechaLeg(man)}</small></h3>
-<div class="g3">${colM('Sin notificar', cM.sin)}${colM('Por confirmar', cM.por)}${colM('Confirmada', cM.ok)}</div>
-<h3 class="h2r">Cartera</h3>
-${blC}
-<h3 class="h2r">Seguimiento</h3>
-<div class="g2">${sec('Pendientes', abiertos.length, itemsP.concat(masQue(abiertos.length, TOP) ? [masQue(abiertos.length, TOP)] : []), 'No hay pendientes abiertos.', pieP)}${blQ}${blA}${blI}</div>
+<div class="cols">
+${panel('Hoy', fechaLeg(hoy), `<a href="/agenda?fecha=${hoy}">Abrir agenda →</a>`, colH('Por iniciar', cH.ini, '#d97706', true) + colH('Iniciado', cH.curso, '#3b82c4', true) + colH('Finalizado', cH.fin, '#22a05a', false))}
+${panel('Mañana', fechaLeg(man), `<a href="/agenda?fecha=${man}">Abrir agenda →</a>`, colM('Sin notificar', cM.sin, '#d97706', true) + colM('Por confirmar', cM.por, '#3b82c4', true) + colM('Confirmada', cM.ok, '#22a05a', false))}
+</div>
+${panel('Seguimiento', '', '', blC + blQ + sec('Pendientes', abiertos.length, itemsP.concat(masQue(abiertos.length, TOP) ? [masQue(abiertos.length, TOP)] : []), 'No hay pendientes abiertos.', pieP) + blA + blI)}
 <script>setInterval(function(){if(!document.hidden)location.reload();},120000);</script>
 </body></html>`;
 }
